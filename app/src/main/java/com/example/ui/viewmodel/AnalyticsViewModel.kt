@@ -39,7 +39,9 @@ data class StreakSummary(
     val currentStreakDays: Int,
     val longestStreakDays: Int,
     val activeDaysLast7: Int,
-    val goalMetDaysLast7: Int
+    val goalMetDaysLast7: Int,
+    val streakExtendedDays: Int = 0,
+    val wasExtendedViaGrace: Boolean = false
 )
 
 object FocusStreakCalculator {
@@ -54,7 +56,9 @@ object FocusStreakCalculator {
                 currentStreakDays = 0,
                 longestStreakDays = 0,
                 activeDaysLast7 = 0,
-                goalMetDaysLast7 = 0
+                goalMetDaysLast7 = 0,
+                streakExtendedDays = 0,
+                wasExtendedViaGrace = false
             )
         }
 
@@ -70,21 +74,50 @@ object FocusStreakCalculator {
             .keys
             .sorted()
 
-        // Current streak (consecutive days with >=1 completed session ending today or yesterday)
+        val activeSet = activeDayIndices.toHashSet()
         val todayIdx = toLocalDayIndex(nowMs)
-        var probeIdx = if (todayIdx in activeDayIndices) todayIdx else todayIdx - 1
-        var currentStreak = 0
-        while (probeIdx in activeDayIndices) {
-            currentStreak++
-            probeIdx--
+
+        // Current streak with 1-day miss extension:
+        // Starts from today, yesterday, or 2 days ago (if 1 day was missed so far),
+        // and continues across consecutive days OR a single missed day (gap == 2).
+        val startProbeIdx = when {
+            todayIdx in activeSet -> todayIdx
+            (todayIdx - 1L) in activeSet -> todayIdx - 1L
+            (todayIdx - 2L) in activeSet -> todayIdx - 2L
+            else -> null
         }
 
-        // Longest historical streak
+        var currentStreak = 0
+        var extendedMissCount = 0
+        if (startProbeIdx != null) {
+            if (startProbeIdx == todayIdx - 2L) {
+                extendedMissCount++
+            }
+            var probeIdx: Long = startProbeIdx
+            while (true) {
+                if (probeIdx in activeSet) {
+                    currentStreak++
+                    probeIdx = when {
+                        (probeIdx - 1L) in activeSet -> probeIdx - 1L
+                        (probeIdx - 2L) in activeSet -> {
+                            extendedMissCount++
+                            probeIdx - 2L
+                        }
+                        else -> break
+                    }
+                } else {
+                    break
+                }
+            }
+        }
+
+        // Longest historical streak (also preserving 1-day miss extension)
         var longestStreak = 0
         var runningStreak = 0
         var previousIdx: Long? = null
         for (dayIdx in activeDayIndices) {
-            runningStreak = if (previousIdx != null && dayIdx == previousIdx + 1L) {
+            val gap = if (previousIdx != null) dayIdx - previousIdx else Long.MAX_VALUE
+            runningStreak = if (gap in 1L..2L) {
                 runningStreak + 1
             } else {
                 1
@@ -108,7 +141,9 @@ object FocusStreakCalculator {
             currentStreakDays = currentStreak,
             longestStreakDays = longestStreak,
             activeDaysLast7 = activeLast7,
-            goalMetDaysLast7 = goalMetLast7
+            goalMetDaysLast7 = goalMetLast7,
+            streakExtendedDays = extendedMissCount,
+            wasExtendedViaGrace = extendedMissCount > 0
         )
     }
 
@@ -136,6 +171,8 @@ data class AnalyticsUiState(
     val witheredTrees: Int = 0,
     val currentStreakDays: Int = 0,
     val longestStreakDays: Int = 0,
+    val streakExtendedDays: Int = 0,
+    val wasExtendedViaGrace: Boolean = false,
     val activeDaysLast7: Int = 0,
     val goalMetDaysLast7: Int = 0,
     val totalBlockedAttempts: Int = 0,
@@ -236,6 +273,8 @@ class AnalyticsViewModel(private val repository: FocusRepository) : ViewModel() 
             witheredTrees = withered.size,
             currentStreakDays = streaks.currentStreakDays,
             longestStreakDays = streaks.longestStreakDays,
+            streakExtendedDays = streaks.streakExtendedDays,
+            wasExtendedViaGrace = streaks.wasExtendedViaGrace,
             activeDaysLast7 = streaks.activeDaysLast7,
             goalMetDaysLast7 = streaks.goalMetDaysLast7,
             totalBlockedAttempts = blockedApps.sumOf { it.blockAttemptsCount },

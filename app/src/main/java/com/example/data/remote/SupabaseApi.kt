@@ -63,6 +63,7 @@ interface SupabaseApi {
     @POST("auth/v1/signup")
     suspend fun signUp(
         @Header("apikey") apiKey: String,
+        @Query("redirect_to") redirectTo: String = "lyserfocii://auth-callback",
         @Body body: AuthSignUpRequest
     ): Response<AuthSessionResponse>
 
@@ -72,23 +73,25 @@ interface SupabaseApi {
         @Body body: AuthSignInRequest
     ): Response<AuthSessionResponse>
 
-    @POST("auth/v1/verify")
-    suspend fun verifyOtp(
-        @Header("apikey") apiKey: String,
-        @Body body: VerifyOtpRequest
-    ): Response<AuthSessionResponse>
-
     @POST("auth/v1/resend")
-    suspend fun resendOtp(
+    suspend fun resendVerificationEmail(
         @Header("apikey") apiKey: String,
-        @Body body: ResendOtpRequest
+        @Query("redirect_to") redirectTo: String = "lyserfocii://auth-callback",
+        @Body body: ResendVerificationRequest
     ): Response<Unit>
 
     @POST("auth/v1/recover")
     suspend fun recoverPassword(
         @Header("apikey") apiKey: String,
+        @Query("redirect_to") redirectTo: String = "lyserfocii://auth-callback",
         @Body body: RecoverPasswordRequest
     ): Response<Unit>
+
+    @GET("auth/v1/user")
+    suspend fun getUser(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): Response<SupabaseUserDto>
 
     @PUT("auth/v1/user")
     suspend fun updateUser(
@@ -243,6 +246,13 @@ interface SupabaseApi {
         @Header("Authorization") authHeader: String,
         @Body body: LeaderboardRpcRequest = LeaderboardRpcRequest()
     ): Response<List<LeaderboardEntryDto>>
+
+    @POST("rest/v1/rpc/get_hall_of_fame")
+    suspend fun getHallOfFame(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String,
+        @Body body: LeaderboardRpcRequest = LeaderboardRpcRequest(limit = 60)
+    ): Response<List<HallOfFameWinnerDto>>
 }
 
 object SupabaseClientFactory {

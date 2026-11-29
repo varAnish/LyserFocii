@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import androidx.compose.ui.graphics.Color
+import kotlin.random.Random
 
 enum class TimerMode(val displayName: String, val subtitle: String) {
     POMODORO("Pomodoro", "Structured work & rest cycles"),
@@ -27,7 +28,11 @@ enum class GlassThemeId(
     TWILIGHT_AMETHYST("twilight_amethyst", "Twilight Orchid", "Nocturnal violet & luminous mist", 300, Color(0xFF7C3AED)),
     OCEANIC_SAPPHIRE("oceanic_sapphire", "Abyssal Sapphire", "Deep coastal cobalt & seafoam glass", 340, Color(0xFF0369A1)),
     CRIMSON_MAPLE("crimson_maple", "Autumn Ember", "Warm copper leaf & burnt sienna glass", 380, Color(0xFFC2410C)),
-    SOLAR_OBSIDIAN("solar_obsidian", "Gilded Obsidian", "Luminous gold-rimmed scholar edition", 500, Color(0xFFCA8A04));
+    MIDNIGHT_CYBER("midnight_cyber", "Cyber Mint", "Crisp neon-jade & obsidian slate glass", 420, Color(0xFF10B981)),
+    LAVENDER_MIST("lavender_mist", "Wisteria Dream", "Soft lavender blossom & luminous fog", 460, Color(0xFF9333EA)),
+    SOLAR_OBSIDIAN("solar_obsidian", "Gilded Obsidian", "Luminous gold-rimmed scholar edition", 500, Color(0xFFCA8A04)),
+    FOREST_MOSS("forest_moss", "Velvet Moss", "Deep lichen green & warm parchment glass", 540, Color(0xFF3F6212)),
+    CELESTIAL_AURORA("celestial_aurora", "Boreal Prism", "Iridescent polar teal & astral violet", 680, Color(0xFF06B6D4));
 
     companion object {
         fun fromId(id: String): GlassThemeId = entries.firstOrNull { it.id == id } ?: BOTANICAL
@@ -38,7 +43,8 @@ enum class SoundscapeId(
     val id: String,
     val title: String,
     val description: String,
-    val priceCoins: Int
+    val priceCoins: Int,
+    val isBinaural: Boolean = false
 ) {
     NONE("none", "Silence", "Pure quiet focus", 0),
     RAIN("rain", "Glasshouse Rain", "Gentle rainfall on conservatory glass", 0),
@@ -48,10 +54,112 @@ enum class SoundscapeId(
     FOREST_WIND("forest_wind", "Alpine Wind", "Rustling pine breeze across sunlit ridges", 120),
     CAFE("cafe", "Midnight Cafe", "Soft ambient warmth & distant murmur", 150),
     THUNDERSTORM("thunderstorm", "Distant Monsoon", "Steady rain with low rolling thunder", 180),
-    SOLFEGGIO_DRONE("solfeggio_drone", "432Hz Deep Drone", "Warm harmonic resonance for deep flow", 220);
+    SOLFEGGIO_DRONE("solfeggio_drone", "432Hz Deep Drone", "Warm harmonic resonance for deep flow", 220),
+    NIGHT_CRICKETS("night_crickets", "Summer Night Chorus", "Gentle evening crickets & warm meadow breeze", 240),
+    ALPHA_BINAURAL("alpha_binaural", "Alpha Waves (10Hz)", "True stereo binaural beats for calm focus", 280, isBinaural = true),
+    THETA_BINAURAL("theta_binaural", "Theta Flow (6Hz)", "True stereo binaural beats for deep intuition", 320, isBinaural = true),
+    ZEN_SINGING_BOWL("zen_singing_bowl", "Tibetan Singing Bowl", "Resonant bronze overtones & mindful chimes", 340),
+    GAMMA_BINAURAL("gamma_binaural", "Gamma Peak (40Hz)", "True stereo binaural pulse for high cognition", 400, isBinaural = true),
+    SPACE_AMBIENT("space_ambient", "Orbital Drift", "Deep cosmic synth wash & stellar shimmer", 450);
 
     companion object {
         fun fromId(id: String): SoundscapeId = entries.firstOrNull { it.id == id } ?: NONE
+    }
+}
+
+enum class ProfileFrameId(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val priceCoins: Int,
+    val isAnimated: Boolean,
+    val rarityLabel: String,
+    val primaryColor: Color,
+    val secondaryColor: Color
+) {
+    NONE(
+        id = "none",
+        title = "Classic Glass",
+        subtitle = "Minimalist frosted avatar rim",
+        priceCoins = 0,
+        isAnimated = false,
+        rarityLabel = "Starter",
+        primaryColor = Color(0xFF4ADE80),
+        secondaryColor = Color(0xFF2DD4BF)
+    ),
+    BRONZE_LAUREL(
+        id = "bronze_laurel",
+        title = "Scholar's Bronze",
+        subtitle = "Engraved antique bronze & amber crest",
+        priceCoins = 420,
+        isAnimated = false,
+        rarityLabel = "Rare",
+        primaryColor = Color(0xFFB45309),
+        secondaryColor = Color(0xFFF59E0B)
+    ),
+    JADE_IMPERIAL(
+        id = "jade_imperial",
+        title = "Imperial Jade",
+        subtitle = "Cut emerald prism with ivory bezel",
+        priceCoins = 680,
+        isAnimated = false,
+        rarityLabel = "Rare",
+        primaryColor = Color(0xFF059669),
+        secondaryColor = Color(0xFFA7F3D0)
+    ),
+    OBSIDIAN_CROWN(
+        id = "obsidian_crown",
+        title = "Obsidian Sovereign",
+        subtitle = "Volcanic matte glass with gilded filigree",
+        priceCoins = 980,
+        isAnimated = false,
+        rarityLabel = "Epic",
+        primaryColor = Color(0xFF334155),
+        secondaryColor = Color(0xFFFACC15)
+    ),
+    SOLAR_HALO(
+        id = "solar_halo",
+        title = "Solar Corona",
+        subtitle = "Orbiting golden sunflare halo",
+        priceCoins = 1500,
+        isAnimated = true,
+        rarityLabel = "Mythic",
+        primaryColor = Color(0xFFF59E0B),
+        secondaryColor = Color(0xFFFEF08A)
+    ),
+    PRISM_AURORA(
+        id = "prism_aurora",
+        title = "Aurora Prism",
+        subtitle = "Rotating polar spectrum light sweep",
+        priceCoins = 2200,
+        isAnimated = true,
+        rarityLabel = "Mythic",
+        primaryColor = Color(0xFF06B6D4),
+        secondaryColor = Color(0xFFA855F7)
+    ),
+    CELESTIAL_NEBULA(
+        id = "celestial_nebula",
+        title = "Celestial Nebula",
+        subtitle = "Pulsing starlight & twin cosmic rings",
+        priceCoins = 3200,
+        isAnimated = true,
+        rarityLabel = "Legendary",
+        primaryColor = Color(0xFF6366F1),
+        secondaryColor = Color(0xFF38BDF8)
+    ),
+    ETERNAL_PHOENIX(
+        id = "eternal_phoenix",
+        title = "Astral Lotus Flame",
+        subtitle = "Exclusive swirling crimson-gold corona",
+        priceCoins = 4500,
+        isAnimated = true,
+        rarityLabel = "Exotic",
+        primaryColor = Color(0xFFEC4899),
+        secondaryColor = Color(0xFFFBBF24)
+    );
+
+    companion object {
+        fun fromId(id: String): ProfileFrameId = entries.firstOrNull { it.id == id } ?: NONE
     }
 }
 
@@ -66,7 +174,11 @@ enum class CanopyStyle {
     WILLOW,
     FUNGI,
     CRYSTAL,
-    CELESTIAL
+    CELESTIAL,
+    ORCHID,
+    PALM,
+    BANYAN,
+    AURORA_TREE
 }
 
 data class PlantSpecies(
@@ -181,6 +293,18 @@ object BotanicalCatalog {
             canopyStyle = CanopyStyle.WILLOW
         ),
         PlantSpecies(
+            id = "midnight_orchid",
+            name = "Midnight Orchid",
+            botanicalName = "Phalaenopsis Noctis",
+            description = "Velvet violet petals thriving in peaceful night study.",
+            priceCoins = 380,
+            trunkColor = Color(0xFF166534),
+            canopyPrimary = Color(0xFF7E22CE),
+            canopySecondary = Color(0xFFD8B4FE),
+            bloomColor = Color(0xFFFAF5FF),
+            canopyStyle = CanopyStyle.ORCHID
+        ),
+        PlantSpecies(
             id = "amber_maple",
             name = "Crimson Maple",
             botanicalName = "Acer Palmatum",
@@ -205,11 +329,23 @@ object BotanicalCatalog {
             canopyStyle = CanopyStyle.FUNGI
         ),
         PlantSpecies(
+            id = "azure_palm",
+            name = "Azure Lagoon Palm",
+            botanicalName = "Cocos Caeruleus",
+            description = "Tropical coastal fronds swaying beside sunlit waves.",
+            priceCoins = 440,
+            trunkColor = Color(0xFF7C5A43),
+            canopyPrimary = Color(0xFF0D9488),
+            canopySecondary = Color(0xFF5EEAD4),
+            bloomColor = Color(0xFFFEF08A),
+            canopyStyle = CanopyStyle.PALM
+        ),
+        PlantSpecies(
             id = "crystal_lotus",
             name = "Crystal Lotus",
             botanicalName = "Nelumbo Crystallina",
             description = "Rare glasshouse bloom unlocked by devoted scholars.",
-            priceCoins = 450,
+            priceCoins = 480,
             trunkColor = Color(0xFF6D28D9),
             canopyPrimary = Color(0xFF8B5CF6),
             canopySecondary = Color(0xFFC4B5FD),
@@ -217,19 +353,99 @@ object BotanicalCatalog {
             canopyStyle = CanopyStyle.CRYSTAL
         ),
         PlantSpecies(
+            id = "helios_sunflower",
+            name = "Helios Sunflower",
+            botanicalName = "Helianthus Solis",
+            description = "Radiant golden bloom tracking every focused hour.",
+            priceCoins = 520,
+            trunkColor = Color(0xFF3F6212),
+            canopyPrimary = Color(0xFFEAB308),
+            canopySecondary = Color(0xFFFDE047),
+            bloomColor = Color(0xFF78350F),
+            canopyStyle = CanopyStyle.ORCHID
+        ),
+        PlantSpecies(
+            id = "sacred_banyan",
+            name = "Sacred Banyan",
+            botanicalName = "Ficus Aeterna",
+            description = "Deep aerial roots anchoring centuries of scholarly wisdom.",
+            priceCoins = 580,
+            trunkColor = Color(0xFF573B2E),
+            canopyPrimary = Color(0xFF166534),
+            canopySecondary = Color(0xFF22C55E),
+            bloomColor = Color(0xFFBBF7D0),
+            canopyStyle = CanopyStyle.BANYAN
+        ),
+        PlantSpecies(
             id = "celestial_cedar",
             name = "Astral Cedar",
             botanicalName = "Cedrus Astralis",
             description = "Mythic starlit canopy symbolizing mastery of daily discipline.",
-            priceCoins = 600,
+            priceCoins = 650,
             trunkColor = Color(0xFF4C1D95),
             canopyPrimary = Color(0xFF0EA5E9),
             canopySecondary = Color(0xFFFACC15),
             bloomColor = Color(0xFFFEF9C3),
             canopyStyle = CanopyStyle.CELESTIAL
+        ),
+        PlantSpecies(
+            id = "aurora_worldtree",
+            name = "Aurora Worldtree",
+            botanicalName = "Yggdrasil Borealis",
+            description = "Iridescent polar canopy shimmering with northern lights.",
+            priceCoins = 900,
+            trunkColor = Color(0xFF1E293B),
+            canopyPrimary = Color(0xFF06B6D4),
+            canopySecondary = Color(0xFFA855F7),
+            bloomColor = Color(0xFFA7F3D0),
+            canopyStyle = CanopyStyle.AURORA_TREE
         )
     )
 
     fun findSpecies(id: String): PlantSpecies =
         species.firstOrNull { it.id == id } ?: species.first()
+}
+
+sealed class DailyGiftReward {
+    data class Coins(val amount: Int, val isJackpot: Boolean) : DailyGiftReward()
+    data class UnlockedTheme(val theme: GlassThemeId) : DailyGiftReward()
+    data class UnlockedSound(val sound: SoundscapeId) : DailyGiftReward()
+}
+
+object DailyGiftEngine {
+    /**
+     * Evaluates a daily gift drop using exact probabilities:
+     * - 80% (roll 0..79): 20 coins
+     * - 10% (roll 80..89): 100 coins
+     * - 10% (roll 90..99): random unowned GlassThemeId or SoundscapeId
+     *   (falls back to 100 bonus coins if all themes & sounds are already unlocked).
+     */
+    fun rollReward(
+        unlockedThemeIds: Set<String>,
+        unlockedSoundIds: Set<String>,
+        rollPercent: Int = Random.nextInt(100),
+        random: Random = Random.Default
+    ): DailyGiftReward {
+        val roll = rollPercent.coerceIn(0, 99)
+        if (roll < 80) {
+            return DailyGiftReward.Coins(amount = 20, isJackpot = false)
+        }
+        if (roll < 90) {
+            return DailyGiftReward.Coins(amount = 100, isJackpot = true)
+        }
+
+        val unownedThemes = GlassThemeId.entries.filter { it.id !in unlockedThemeIds }
+        val unownedSounds = SoundscapeId.entries.filter { it.priceCoins > 0 && it.id !in unlockedSoundIds }
+        val poolCount = unownedThemes.size + unownedSounds.size
+        if (poolCount == 0) {
+            return DailyGiftReward.Coins(amount = 100, isJackpot = true)
+        }
+
+        val pick = random.nextInt(poolCount)
+        return if (pick < unownedThemes.size) {
+            DailyGiftReward.UnlockedTheme(unownedThemes[pick])
+        } else {
+            DailyGiftReward.UnlockedSound(unownedSounds[pick - unownedThemes.size])
+        }
+    }
 }

@@ -118,6 +118,7 @@ fun StudyGroupsScreen(
                                 username = uiState.preferences.username,
                                 avatarPath = uiState.preferences.avatarPath,
                                 avatarBase64 = uiState.preferences.avatarBase64,
+                                frameId = uiState.preferences.activeFrameId,
                                 size = 38.dp,
                                 onClick = onOpenAuthModal,
                                 modifier = Modifier.testTag("groups_avatar_button")

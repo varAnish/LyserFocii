@@ -76,4 +76,33 @@ class BotanicalGrowthEngineTest {
         )
         assertTrue(result is BotanicalTransitionResult.WitherPlant)
     }
+
+    @Test
+    fun `strictShieldLock keeps shield warning active continuously while blocked app is open`() {
+        val engine = BotanicalGrowthEngine(graceWindowMs = 3_000L)
+        val blocked = setOf("com.instagram.android")
+        val event = UsageAccessEvent("com.instagram.android", true, 10_000L)
+
+        val first = engine.evaluateUsageEvent(
+            growthState = BotanicalGrowthState.PLANT_GROWING,
+            event = event,
+            blockedPackages = blocked,
+            selfPackage = "com.aistudio.lyserfocii.k8m3px",
+            hasOverlayPermission = true,
+            strictShieldLock = true,
+            nowMs = 10_000L
+        )
+        assertTrue(first is BotanicalTransitionResult.ShowShieldWarning)
+
+        val sustained = engine.evaluateUsageEvent(
+            growthState = BotanicalGrowthState.PLANT_GROWING,
+            event = event,
+            blockedPackages = blocked,
+            selfPackage = "com.aistudio.lyserfocii.k8m3px",
+            hasOverlayPermission = true,
+            strictShieldLock = true,
+            nowMs = 45_000L
+        )
+        assertTrue(sustained is BotanicalTransitionResult.ShowShieldWarning)
+    }
 }

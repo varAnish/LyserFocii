@@ -13,13 +13,18 @@ import com.example.data.local.StudyGroupEntity
 import com.example.data.local.StudyGroupMemberEntity
 import com.example.data.local.UnlockedItemEntity
 import com.example.data.local.UserPreferencesRepository
+import com.example.data.model.DailyGiftEngine
+import com.example.data.model.DailyGiftReward
 import com.example.data.model.GlassThemeId
+import com.example.data.model.ProfileFrameId
+import com.example.data.model.SeasonHelper
 import com.example.data.model.SoundscapeId
 import com.example.data.remote.AuthRefreshRequest
 import com.example.data.remote.AuthSignInRequest
 import com.example.data.remote.AuthSignUpRequest
 import com.example.data.remote.ClaimGiftPatchDto
 import com.example.data.remote.GiftCoinsRpcRequest
+import com.example.data.remote.HallOfFameWinnerDto
 import com.example.data.remote.LeaderboardEntryDto
 import com.example.data.remote.LeaderboardRpcRequest
 import com.example.data.remote.RecoverPasswordRequest
@@ -29,17 +34,18 @@ import com.example.data.remote.RemoteStudyGroupDto
 import com.example.data.remote.RemoteStudyGroupMemberDto
 import com.example.data.remote.RemoteTagDto
 import com.example.data.remote.RemoteUnlockedItemDto
-import com.example.data.remote.ResendOtpRequest
+import com.example.data.remote.ResendVerificationRequest
 import com.example.data.remote.SupabaseApi
 import com.example.data.remote.SupabaseConfig
 import com.example.data.remote.UpdateUserRequest
 import com.example.data.remote.UsernameLookupRequest
-import com.example.data.remote.VerifyOtpRequest
 import com.example.data.security.AvatarStorageHelper
 import com.example.data.security.PasswordHasher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 import java.util.UUID
 
 sealed class SyncResult {
@@ -47,8 +53,27 @@ sealed class SyncResult {
     data class Error(val message: String) : SyncResult()
 }
 
+data class DeepLinkAuthResult(
+    val syncResult: SyncResult,
+    val isRecoveryFlow: Boolean = false,
+    val accessToken: String? = null,
+    val refreshToken: String? = null
+)
+
+sealed class DailyGiftClaimResult {
+    data class Claimed(val reward: DailyGiftReward, val summaryMessage: String) : DailyGiftClaimResult()
+    data class AlreadyClaimed(val message: String = "Today's daily gift has already been opened. Come back tomorrow!") : DailyGiftClaimResult()
+}
+
 data class LeaderboardFetchResult(
     val entries: List<LeaderboardEntryDto> = emptyList(),
+    val message: String = "",
+    val isError: Boolean = false,
+    val needsSqlSetup: Boolean = false
+)
+
+data class HallOfFameFetchResult(
+    val winners: List<HallOfFameWinnerDto> = emptyList(),
     val message: String = "",
     val isError: Boolean = false,
     val needsSqlSetup: Boolean = false
@@ -69,6 +94,7 @@ class FocusRepository(
     val preferencesFlow: Flow<AppPreferences> = prefs.preferencesFlow
 
     suspend fun ensureDefaultsSeeded() {
+        purgeUnverifiedAccounts()
         if (dao.getTagCount() == 0) {
             val defaults = listOf(
                 FocusTagEntity("tag_math", null, "Math", "#2563EB", isDefault = true, synced = false),
@@ -78,16 +104,30 @@ class FocusRepository(
             )
             dao.upsertTags(defaults)
         }
+        val now = System.currentTimeMillis()
         if (dao.getUnlockedCount() == 0) {
-            val now = System.currentTimeMillis()
             val starters = listOf(
                 UnlockedItemEntity("emerald_oak", "SPECIES", now, synced = false),
                 UnlockedItemEntity(SoundscapeId.NONE.id, "SOUND", now, synced = false),
                 UnlockedItemEntity(SoundscapeId.RAIN.id, "SOUND", now, synced = false),
                 UnlockedItemEntity(SoundscapeId.WHITE_NOISE.id, "SOUND", now, synced = false),
-                UnlockedItemEntity(GlassThemeId.BOTANICAL.id, "THEME", now, synced = false)
+                UnlockedItemEntity(GlassThemeId.BOTANICAL.id, "THEME", now, synced = false),
+                UnlockedItemEntity(ProfileFrameId.NONE.id, "FRAME", now, synced = false)
             )
             dao.upsertUnlockedItems(starters)
+        } else {
+            // Ensure existing installs also have the starter Classic Glass frame unlocked
+            dao.upsertUnlockedItem(
+                UnlockedItemEntity(ProfileFrameId.NONE.id, "FRAME", now, synced = false)
+            )
+        }
+    }
+
+    suspend fun purgeUnverifiedAccounts() {
+        dao.deleteUnverifiedAccounts()
+        val snap = prefs.getSnapshot()
+        if (snap.isLoggedIn && (!snap.isEmailVerified || snap.supabaseEmail.isNullOrBlank())) {
+            prefs.clearSession()
         }
     }
 
@@ -204,6 +244,7 @@ class FocusRepository(
             "SPECIES" -> prefs.setActiveSpecies(itemId)
             "SOUND" -> prefs.setActiveSound(itemId)
             "THEME" -> prefs.setActiveGlassTheme(itemId)
+            "FRAME" -> prefs.setActiveFrame(itemId)
         }
         return true
     }
@@ -211,6 +252,69 @@ class FocusRepository(
     suspend fun selectSpecies(speciesId: String) = prefs.setActiveSpecies(speciesId)
     suspend fun selectSound(soundId: String) = prefs.setActiveSound(soundId)
     suspend fun selectGlassTheme(themeId: String) = prefs.setActiveGlassTheme(themeId)
+    suspend fun selectFrame(frameId: String) = prefs.setActiveFrame(frameId)
+
+    fun currentLocalDayIndex(nowMs: Long = System.currentTimeMillis()): Long {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        return cal.get(Calendar.YEAR) * 1000L + cal.get(Calendar.DAY_OF_YEAR)
+    }
+
+    suspend fun claimDailyGift(): DailyGiftClaimResult {
+        val todayIndex = currentLocalDayIndex()
+        val snap = prefs.getSnapshot()
+        if (snap.lastDailyGiftDayIndex == todayIndex) {
+            return DailyGiftClaimResult.AlreadyClaimed()
+        }
+        val unlocked = dao.observeUnlockedItems().first()
+        val unlockedThemes = unlocked.filter { it.itemType == "THEME" }.map { it.itemId }.toSet()
+        val unlockedSounds = unlocked.filter { it.itemType == "SOUND" }.map { it.itemId }.toSet()
+
+        val reward = DailyGiftEngine.rollReward(
+            unlockedThemeIds = unlockedThemes,
+            unlockedSoundIds = unlockedSounds
+        )
+        val now = System.currentTimeMillis()
+        val summary = when (reward) {
+            is DailyGiftReward.Coins -> {
+                prefs.adjustCoins(reward.amount)
+                if (reward.isJackpot) {
+                    "Jackpot! You received +${reward.amount} Focus Coins!"
+                } else {
+                    "Daily Gift opened: +${reward.amount} Focus Coins!"
+                }
+            }
+            is DailyGiftReward.UnlockedTheme -> {
+                dao.upsertUnlockedItem(
+                    UnlockedItemEntity(
+                        itemId = reward.theme.id,
+                        itemType = "THEME",
+                        unlockedAt = now,
+                        synced = false
+                    )
+                )
+                prefs.setActiveGlassTheme(reward.theme.id)
+                "Rare Drop! Unlocked & equipped theme: ${reward.theme.title}!"
+            }
+            is DailyGiftReward.UnlockedSound -> {
+                dao.upsertUnlockedItem(
+                    UnlockedItemEntity(
+                        itemId = reward.sound.id,
+                        itemType = "SOUND",
+                        unlockedAt = now,
+                        synced = false
+                    )
+                )
+                prefs.setActiveSound(reward.sound.id)
+                "Rare Drop! Unlocked & selected music: ${reward.sound.title}!"
+            }
+        }
+
+        prefs.setLastDailyGiftDayIndex(todayIndex)
+        if (snap.supabaseUserId != null && !snap.supabaseAccessToken.isNullOrBlank() && SupabaseConfig.isConfigured) {
+            runCatching { syncWithSupabase() }
+        }
+        return DailyGiftClaimResult.Claimed(reward, summary)
+    }
     suspend fun setThemeMode(mode: String) = prefs.setThemeMode(mode)
     suspend fun setSoundVolume(volume: Float) = prefs.setSoundVolume(volume)
     suspend fun setPomodoroDurations(workMin: Int, breakMin: Int) = prefs.setPomodoroDurations(workMin, breakMin)
@@ -218,110 +322,85 @@ class FocusRepository(
     suspend fun setDailyFocusGoalMinutes(minutes: Int) = prefs.setDailyFocusGoalMinutes(minutes)
     suspend fun setStrictBlocking(enabled: Boolean) = prefs.setStrictBlocking(enabled)
 
-    // --- Authentication (Username + Password + Optional Verified Email) ---
+    // --- Authentication (Mandatory Verified Email via Supabase Confirmation Link) ---
 
-    suspend fun createAccount(username: String, emailOptional: String?, password: String): SyncResult {
+    suspend fun createAccount(username: String, email: String, password: String): SyncResult {
         val cleanUser = username.trim()
-        val cleanEmail = emailOptional?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanEmail = email.trim()
 
         if (cleanUser.length < 3) {
             return SyncResult.Error("Username must be at least 3 characters.")
         }
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+            return SyncResult.Error("A valid email address is required for verification.")
+        }
         if (password.length < 6) {
             return SyncResult.Error("Password must be at least 6 characters.")
         }
+        if (!SupabaseConfig.isConfigured) {
+            return SyncResult.Error("Configure SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets to create verified accounts.")
+        }
 
-        val existingLocal = dao.findAccountByUsername(cleanUser)
-        if (existingLocal != null) {
+        val existingVerified = dao.findAccountByUsername(cleanUser)
+        if (existingVerified != null && existingVerified.emailVerified) {
             return SyncResult.Error("Username \"$cleanUser\" is already registered on this device.")
         }
 
-        // Case A: Email provided -> Must verify via Supabase Email OTP
-        if (cleanEmail != null) {
-            if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
-                return SyncResult.Error("Please enter a valid email address.")
-            }
-            if (!SupabaseConfig.isConfigured) {
-                return SyncResult.Error("Configure SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets to verify email accounts.")
-            }
-            return try {
-                val res = supabaseApi.signUp(
-                    apiKey = SupabaseConfig.anonKey,
-                    body = AuthSignUpRequest(
+        return try {
+            val res = supabaseApi.signUp(
+                apiKey = SupabaseConfig.anonKey,
+                body = AuthSignUpRequest(
+                    email = cleanEmail,
+                    password = password,
+                    data = mapOf("username" to cleanUser)
+                )
+            )
+            if (res.isSuccessful) {
+                val body = res.body()
+                val user = body?.user
+                val token = body?.accessToken
+                val refresh = body?.refreshToken
+                val verified = user?.isVerified == true && token != null
+
+                val salt = PasswordHasher.generateSalt()
+                val hash = PasswordHasher.hashPassword(password, salt)
+                dao.upsertAccount(
+                    LocalAccountEntity(
+                        id = body?.resolvedUserId ?: UUID.randomUUID().toString(),
+                        username = cleanUser,
                         email = cleanEmail,
-                        password = password,
-                        data = mapOf("username" to cleanUser)
+                        emailVerified = verified,
+                        passwordSalt = salt,
+                        passwordHash = hash,
+                        createdAt = System.currentTimeMillis()
                     )
                 )
-                if (res.isSuccessful) {
-                    val body = res.body()
-                    val user = body?.user
-                    val token = body?.accessToken
-                    val refresh = body?.refreshToken
-                    val verified = user?.isVerified == true && token != null
 
-                    val salt = PasswordHasher.generateSalt()
-                    val hash = PasswordHasher.hashPassword(password, salt)
-                    dao.upsertAccount(
-                        LocalAccountEntity(
-                            id = body?.resolvedUserId ?: UUID.randomUUID().toString(),
-                            username = cleanUser,
-                            email = cleanEmail,
-                            emailVerified = verified,
-                            passwordSalt = salt,
-                            passwordHash = hash,
-                            createdAt = System.currentTimeMillis()
-                        )
+                if (verified && user != null && refresh != null) {
+                    prefs.saveAccountSession(
+                        userId = user.id,
+                        username = cleanUser,
+                        email = cleanEmail,
+                        emailVerified = true,
+                        accessToken = token,
+                        refreshToken = refresh
                     )
-
-                    if (verified && user != null && refresh != null) {
-                        prefs.saveAccountSession(
-                            userId = user.id,
-                            username = cleanUser,
-                            email = cleanEmail,
-                            emailVerified = true,
-                            accessToken = token,
-                            refreshToken = refresh
-                        )
-                        syncWithSupabase()
-                        SyncResult.Success("Account created & verified!", requiresEmailVerification = false)
-                    } else {
-                        SyncResult.Success(
-                            "Verification code sent to $cleanEmail. Enter the OTP below to verify.",
-                            requiresEmailVerification = true
-                        )
-                    }
+                    syncWithSupabase()
+                    refreshStudyGroups()
+                    SyncResult.Success("Account created & verified!", requiresEmailVerification = false)
                 } else {
-                    val err = res.errorBody()?.string()?.take(180) ?: "HTTP ${res.code()}"
-                    SyncResult.Error("Sign up failed: $err")
+                    SyncResult.Success(
+                        "Verification link sent to $cleanEmail. Open the email and click the Supabase confirmation link to activate your account.",
+                        requiresEmailVerification = true
+                    )
                 }
-            } catch (e: Exception) {
-                SyncResult.Error("Network error: ${e.localizedMessage ?: "Unable to reach Supabase"}")
+            } else {
+                val err = res.errorBody()?.string()?.take(180) ?: "HTTP ${res.code()}"
+                SyncResult.Error("Sign up failed: $err")
             }
+        } catch (e: Exception) {
+            SyncResult.Error("Network error: ${e.localizedMessage ?: "Unable to reach Supabase"}")
         }
-
-        // Case B: Email omitted -> Username + Password local account (PBKDF2 salted hash)
-        val salt = PasswordHasher.generateSalt()
-        val hash = PasswordHasher.hashPassword(password, salt)
-        val localId = "local_${UUID.randomUUID()}"
-        dao.upsertAccount(
-            LocalAccountEntity(
-                id = localId,
-                username = cleanUser,
-                email = null,
-                emailVerified = false,
-                passwordSalt = salt,
-                passwordHash = hash,
-                createdAt = System.currentTimeMillis()
-            )
-        )
-        prefs.saveAccountSession(
-            userId = localId,
-            username = cleanUser,
-            email = null,
-            emailVerified = false
-        )
-        return SyncResult.Success("Account created for $cleanUser! You can link an email anytime for recovery & cloud sync.")
     }
 
     suspend fun signIn(identifier: String, password: String): SyncResult {
@@ -329,27 +408,13 @@ class FocusRepository(
         if (cleanId.isEmpty() || password.isEmpty()) {
             return SyncResult.Error("Enter your username or email and password.")
         }
-
-        // 1. Check local Room account first if it's a username-only account
-        val localByUsername = dao.findAccountByUsername(cleanId)
-        if (localByUsername != null && localByUsername.email.isNullOrBlank()) {
-            return if (PasswordHasher.verify(password, localByUsername.passwordSalt, localByUsername.passwordHash)) {
-                prefs.saveAccountSession(
-                    userId = localByUsername.id,
-                    username = localByUsername.username,
-                    email = null,
-                    emailVerified = false,
-                    avatarPath = localByUsername.avatarPath
-                )
-                SyncResult.Success("Signed in as ${localByUsername.username}")
-            } else {
-                SyncResult.Error("Incorrect password for ${localByUsername.username}.")
-            }
+        if (!SupabaseConfig.isConfigured) {
+            return SyncResult.Error("Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets to sign in.")
         }
 
-        // 2. Resolve email if user entered a username linked to an email
-        var emailToUse = if (cleanId.contains("@")) cleanId else localByUsername?.email
-        if (emailToUse == null && SupabaseConfig.isConfigured) {
+        val localByUsername = dao.findAccountByUsername(cleanId)
+        var emailToUse = if (cleanId.contains("@")) cleanId else localByUsername?.email?.takeIf { it.isNotBlank() }
+        if (emailToUse == null) {
             emailToUse = runCatching {
                 val res = supabaseApi.getEmailByUsername(
                     apiKey = SupabaseConfig.anonKey,
@@ -360,10 +425,7 @@ class FocusRepository(
         }
 
         if (emailToUse == null) {
-            return SyncResult.Error("No account found for \"$cleanId\".")
-        }
-        if (!SupabaseConfig.isConfigured) {
-            return SyncResult.Error("Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets to sign in with email.")
+            return SyncResult.Error("No verified account found for \"$cleanId\".")
         }
 
         return try {
@@ -377,13 +439,25 @@ class FocusRepository(
                 val refresh = body?.refreshToken
                 val user = body?.user
                 if (token != null && refresh != null && user != null) {
-                    val verified = user.isVerified
-                    if (!verified) {
-                        return SyncResult.Error("Please verify your email ($emailToUse) with the OTP sent to your inbox first.")
+                    if (!user.isVerified) {
+                        return SyncResult.Error("Email not verified yet. Open the verification link sent to $emailToUse first.")
                     }
                     val resolvedUsername = user.resolvedUsername
                         ?: localByUsername?.username
                         ?: emailToUse.substringBefore("@")
+                    val salt = PasswordHasher.generateSalt()
+                    dao.upsertAccount(
+                        LocalAccountEntity(
+                            id = user.id,
+                            username = resolvedUsername,
+                            email = user.email ?: emailToUse,
+                            emailVerified = true,
+                            passwordSalt = salt,
+                            passwordHash = PasswordHasher.hashPassword(password, salt),
+                            avatarPath = localByUsername?.avatarPath,
+                            createdAt = localByUsername?.createdAt ?: System.currentTimeMillis()
+                        )
+                    )
                     prefs.saveAccountSession(
                         userId = user.id,
                         username = resolvedUsername,
@@ -402,7 +476,7 @@ class FocusRepository(
             } else {
                 val errBody = response.errorBody()?.string()?.take(180) ?: "HTTP ${response.code()}"
                 if (errBody.contains("Email not confirmed", ignoreCase = true)) {
-                    SyncResult.Error("Email not verified yet. Enter your verification OTP or resend the code.")
+                    SyncResult.Error("Email not verified yet. Click the verification link in your inbox or tap Resend Link.")
                 } else {
                     SyncResult.Error("Sign in failed: $errBody")
                 }
@@ -412,79 +486,30 @@ class FocusRepository(
         }
     }
 
-    suspend fun verifyEmailOtp(email: String, otpCode: String, preferredUsername: String? = null): SyncResult {
+    suspend fun resendVerificationLink(email: String): SyncResult {
         if (!SupabaseConfig.isConfigured) {
             return SyncResult.Error("Supabase credentials are not configured.")
         }
         val cleanEmail = email.trim()
-        val cleanOtp = otpCode.trim()
-        if (cleanEmail.isEmpty() || cleanOtp.length < 6) {
-            return SyncResult.Error("Enter your email and the 6-digit verification code.")
+        if (!cleanEmail.contains("@")) {
+            return SyncResult.Error("Enter the email address you registered with.")
         }
         return try {
-            var res = supabaseApi.verifyOtp(
+            val res = supabaseApi.resendVerificationEmail(
                 apiKey = SupabaseConfig.anonKey,
-                body = VerifyOtpRequest(email = cleanEmail, token = cleanOtp, type = "signup")
-            )
-            if (!res.isSuccessful) {
-                res = supabaseApi.verifyOtp(
-                    apiKey = SupabaseConfig.anonKey,
-                    body = VerifyOtpRequest(email = cleanEmail, token = cleanOtp, type = "email")
-                )
-            }
-            if (res.isSuccessful) {
-                val body = res.body()
-                val token = body?.accessToken
-                val refresh = body?.refreshToken
-                val user = body?.user
-                if (token != null && refresh != null && user != null) {
-                    val username = preferredUsername?.takeIf { it.isNotBlank() }
-                        ?: user.resolvedUsername
-                        ?: dao.findAccountByEmail(cleanEmail)?.username
-                        ?: cleanEmail.substringBefore("@")
-                    prefs.saveAccountSession(
-                        userId = user.id,
-                        username = username,
-                        email = user.email ?: cleanEmail,
-                        emailVerified = true,
-                        accessToken = token,
-                        refreshToken = refresh
-                    )
-                    syncWithSupabase()
-                    refreshStudyGroups()
-                    SyncResult.Success("Email verified & signed in!")
-                } else {
-                    SyncResult.Success("Email verified! You can now sign in.")
-                }
-            } else {
-                val err = res.errorBody()?.string()?.take(160) ?: "Invalid or expired OTP"
-                SyncResult.Error("Verification failed: $err")
-            }
-        } catch (e: Exception) {
-            SyncResult.Error("Network error: ${e.localizedMessage ?: "Unable to verify OTP"}")
-        }
-    }
-
-    suspend fun resendVerificationOtp(email: String): SyncResult {
-        if (!SupabaseConfig.isConfigured) {
-            return SyncResult.Error("Supabase credentials are not configured.")
-        }
-        return try {
-            val res = supabaseApi.resendOtp(
-                apiKey = SupabaseConfig.anonKey,
-                body = ResendOtpRequest(email = email.trim(), type = "signup")
+                body = ResendVerificationRequest(email = cleanEmail, type = "signup")
             )
             if (res.isSuccessful) {
-                SyncResult.Success("Verification email resent to ${email.trim()}.")
+                SyncResult.Success("Verification link resent to $cleanEmail. Check your inbox & spam folder.")
             } else {
-                SyncResult.Error("Could not resend code (${res.code()}).")
+                SyncResult.Error("Could not resend link (${res.code()}).")
             }
         } catch (e: Exception) {
             SyncResult.Error("Network error: ${e.localizedMessage ?: "Unable to reach Supabase"}")
         }
     }
 
-    suspend fun sendRecoveryOtp(identifier: String): Pair<SyncResult, String?> {
+    suspend fun sendRecoveryLink(identifier: String): Pair<SyncResult, String?> {
         if (!SupabaseConfig.isConfigured) {
             return SyncResult.Error("Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets for email recovery.") to null
         }
@@ -507,18 +532,79 @@ class FocusRepository(
                 body = RecoverPasswordRequest(email)
             )
             if (res.isSuccessful) {
-                SyncResult.Success("Recovery code sent to $email.") to email
+                SyncResult.Success("Password recovery link sent to $email. Tap the link in your email to reset your password.") to email
             } else {
                 SyncResult.Error("Recovery request failed (${res.code()}).") to email
             }
         } catch (e: Exception) {
-            SyncResult.Error("Network error: ${e.localizedMessage ?: "Unable to send recovery email"}") to email
+            SyncResult.Error("Network error: ${e.localizedMessage ?: "Unable to send recovery link"}") to email
         }
     }
 
-    suspend fun verifyRecoveryAndResetPassword(
-        email: String,
-        otpCode: String,
+    suspend fun completeAuthFromDeepLink(
+        accessToken: String,
+        refreshToken: String?,
+        type: String?
+    ): DeepLinkAuthResult {
+        if (!SupabaseConfig.isConfigured || accessToken.isBlank()) {
+            return DeepLinkAuthResult(SyncResult.Error("Invalid verification link."))
+        }
+        return try {
+            val userRes = supabaseApi.getUser(
+                apiKey = SupabaseConfig.anonKey,
+                authHeader = "Bearer $accessToken"
+            )
+            val user = userRes.body()
+            if (!userRes.isSuccessful || user == null) {
+                return DeepLinkAuthResult(SyncResult.Error("Verification link expired or invalid (${userRes.code()})."))
+            }
+            val username = user.resolvedUsername
+                ?: user.email?.let { dao.findAccountByEmail(it)?.username }
+                ?: user.email?.substringBefore("@")
+                ?: "Scholar"
+            val email = user.email.orEmpty()
+            val salt = PasswordHasher.generateSalt()
+            dao.upsertAccount(
+                LocalAccountEntity(
+                    id = user.id,
+                    username = username,
+                    email = email,
+                    emailVerified = true,
+                    passwordSalt = salt,
+                    passwordHash = PasswordHasher.hashPassword(UUID.randomUUID().toString(), salt),
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+            prefs.saveAccountSession(
+                userId = user.id,
+                username = username,
+                email = email,
+                emailVerified = true,
+                accessToken = accessToken,
+                refreshToken = refreshToken
+            )
+            if (type.equals("recovery", ignoreCase = true)) {
+                DeepLinkAuthResult(
+                    syncResult = SyncResult.Success("Recovery link verified! Set your new password below."),
+                    isRecoveryFlow = true,
+                    accessToken = accessToken,
+                    refreshToken = refreshToken
+                )
+            } else {
+                syncWithSupabase()
+                refreshStudyGroups()
+                DeepLinkAuthResult(
+                    syncResult = SyncResult.Success("Email verified & signed in as $username!")
+                )
+            }
+        } catch (e: Exception) {
+            DeepLinkAuthResult(SyncResult.Error("Failed to complete verification: ${e.localizedMessage ?: "Network error"}"))
+        }
+    }
+
+    suspend fun updatePasswordWithToken(
+        accessToken: String,
+        refreshToken: String?,
         newPassword: String
     ): SyncResult {
         if (!SupabaseConfig.isConfigured) {
@@ -528,50 +614,34 @@ class FocusRepository(
             return SyncResult.Error("New password must be at least 6 characters.")
         }
         return try {
-            var verifyRes = supabaseApi.verifyOtp(
-                apiKey = SupabaseConfig.anonKey,
-                body = VerifyOtpRequest(email = email.trim(), token = otpCode.trim(), type = "recovery")
-            )
-            if (!verifyRes.isSuccessful) {
-                verifyRes = supabaseApi.verifyOtp(
-                    apiKey = SupabaseConfig.anonKey,
-                    body = VerifyOtpRequest(email = email.trim(), token = otpCode.trim(), type = "email")
-                )
-            }
-            if (!verifyRes.isSuccessful) {
-                val err = verifyRes.errorBody()?.string()?.take(160) ?: "Invalid recovery code"
-                return SyncResult.Error("Verification failed: $err")
-            }
-            val session = verifyRes.body()
-            val token = session?.accessToken
-                ?: return SyncResult.Error("Could not obtain recovery token.")
             val updateRes = supabaseApi.updateUser(
                 apiKey = SupabaseConfig.anonKey,
-                authHeader = "Bearer $token",
+                authHeader = "Bearer $accessToken",
                 body = UpdateUserRequest(password = newPassword)
             )
             if (updateRes.isSuccessful) {
                 val user = updateRes.body()
-                val refresh = session.refreshToken.orEmpty()
-                val username = user?.resolvedUsername
-                    ?: dao.findAccountByEmail(email.trim())?.username
-                    ?: email.trim().substringBefore("@")
                 if (user != null) {
+                    val username = user.resolvedUsername
+                        ?: user.email?.let { dao.findAccountByEmail(it)?.username }
+                        ?: user.email?.substringBefore("@")
+                        ?: "Scholar"
                     prefs.saveAccountSession(
                         userId = user.id,
                         username = username,
-                        email = user.email ?: email.trim(),
+                        email = user.email,
                         emailVerified = true,
-                        accessToken = token,
-                        refreshToken = refresh
+                        accessToken = accessToken,
+                        refreshToken = refreshToken
                     )
+                    syncWithSupabase()
                 }
-                SyncResult.Success("Password reset & account recovered!")
+                SyncResult.Success("Password updated & account recovered!")
             } else {
-                SyncResult.Error("Failed to update password (${updateRes.code()}).")
+                SyncResult.Error("Could not update password (${updateRes.code()}).")
             }
         } catch (e: Exception) {
-            SyncResult.Error("Network error: ${e.localizedMessage ?: "Recovery failed"}")
+            SyncResult.Error("Network error: ${e.localizedMessage ?: "Password reset failed"}")
         }
     }
 
@@ -1053,6 +1123,8 @@ class FocusRepository(
 
             val latest = prefs.getSnapshot()
             val totalCompletedMinutes = dao.getTotalCompletedSeconds() / 60
+            val currentSeasonId = SeasonHelper.currentSeasonId()
+            val seasonCompletedMinutes = dao.getCompletedSecondsSince(SeasonHelper.currentQuarterStartMs()) / 60
             val profilePayload = listOf(
                 RemoteProfileDto(
                     userId = userId,
@@ -1062,7 +1134,10 @@ class FocusRepository(
                     coinBalance = if (latest.isOwner) 999_999 else latest.coinBalance,
                     activeSpeciesId = latest.activeSpeciesId,
                     activeThemeId = latest.activeGlassThemeId,
+                    activeFrameId = latest.activeFrameId,
                     totalFocusMinutes = totalCompletedMinutes,
+                    seasonId = currentSeasonId,
+                    seasonFocusMinutes = seasonCompletedMinutes,
                     updatedAt = System.currentTimeMillis()
                 )
             )
@@ -1071,12 +1146,17 @@ class FocusRepository(
                 return SyncResult.Error("Profile sync failed (${profileRes.code()}). Ensure updated SQL schema is applied.")
             }
 
-            // Pull remote profile avatar if local is empty
+            // Pull remote profile avatar & frame if local is empty/starter
             val remoteProfileRes = supabaseApi.getProfile(apiKey, authHeader, eqUser)
             if (remoteProfileRes.isSuccessful) {
                 val remoteProf = remoteProfileRes.body()?.firstOrNull()
                 if (remoteProf != null && latest.avatarBase64.isNullOrBlank() && !remoteProf.avatarData.isNullOrBlank()) {
                     prefs.saveAvatar("", remoteProf.avatarData)
+                }
+                if (remoteProf != null && latest.activeFrameId == ProfileFrameId.NONE.id &&
+                    remoteProf.activeFrameId.isNotBlank() && remoteProf.activeFrameId != ProfileFrameId.NONE.id
+                ) {
+                    prefs.setActiveFrame(remoteProf.activeFrameId)
                 }
             }
 
@@ -1203,9 +1283,10 @@ class FocusRepository(
             }
             if (res.isSuccessful) {
                 val entries = res.body().orEmpty()
+                val quarterLabel = SeasonHelper.currentSeasonLabel()
                 LeaderboardFetchResult(
                     entries = entries,
-                    message = "Global study rankings synced (${entries.size} scholars)",
+                    message = "$quarterLabel rankings synced (${entries.size} scholars)",
                     isError = false
                 )
             } else if (res.code() == 404) {
@@ -1223,6 +1304,77 @@ class FocusRepository(
         } catch (e: Exception) {
             LeaderboardFetchResult(
                 message = "Offline: showing cached study rankings.",
+                isError = false
+            )
+        }
+    }
+
+    suspend fun fetchHallOfFame(limit: Int = 60): HallOfFameFetchResult {
+        val snap = prefs.getSnapshot()
+        if (!SupabaseConfig.isConfigured || snap.supabaseAccessToken.isNullOrBlank()) {
+            return HallOfFameFetchResult(
+                message = "Sign in with a verified email to view archived 3-month champions.",
+                isError = false
+            )
+        }
+        return try {
+            var activeToken = snap.supabaseAccessToken
+            var res = supabaseApi.getHallOfFame(
+                apiKey = SupabaseConfig.anonKey,
+                authHeader = "Bearer $activeToken",
+                body = LeaderboardRpcRequest(limit = limit.coerceIn(1, 120))
+            )
+            if (res.code() == 401 && !snap.supabaseRefreshToken.isNullOrBlank()) {
+                val refreshRes = supabaseApi.refreshToken(
+                    SupabaseConfig.anonKey,
+                    AuthRefreshRequest(snap.supabaseRefreshToken)
+                )
+                val refreshed = refreshRes.body()
+                if (refreshRes.isSuccessful && refreshed?.accessToken != null && refreshed.refreshToken != null) {
+                    activeToken = refreshed.accessToken
+                    prefs.saveAccountSession(
+                        userId = snap.supabaseUserId ?: "",
+                        username = snap.username ?: "Scholar",
+                        email = snap.supabaseEmail,
+                        emailVerified = snap.isEmailVerified,
+                        accessToken = refreshed.accessToken,
+                        refreshToken = refreshed.refreshToken,
+                        avatarPath = snap.avatarPath,
+                        avatarBase64 = snap.avatarBase64
+                    )
+                    res = supabaseApi.getHallOfFame(
+                        apiKey = SupabaseConfig.anonKey,
+                        authHeader = "Bearer $activeToken",
+                        body = LeaderboardRpcRequest(limit = limit.coerceIn(1, 120))
+                    )
+                }
+            }
+            if (res.isSuccessful) {
+                val winners = res.body().orEmpty()
+                HallOfFameFetchResult(
+                    winners = winners,
+                    message = if (winners.isEmpty()) {
+                        "No completed 3-month seasons yet. Top 3 winners are archived at each quarter reset."
+                    } else {
+                        "Loaded 3-month champions archive"
+                    },
+                    isError = false
+                )
+            } else if (res.code() == 404) {
+                HallOfFameFetchResult(
+                    message = "Hall of Fame RPC missing (404). Run the updated SQL setup script.",
+                    isError = true,
+                    needsSqlSetup = true
+                )
+            } else {
+                HallOfFameFetchResult(
+                    message = "Could not load champions archive (${res.code()}).",
+                    isError = true
+                )
+            }
+        } catch (e: Exception) {
+            HallOfFameFetchResult(
+                message = "Offline: cannot reach 3-month champions archive.",
                 isError = false
             )
         }

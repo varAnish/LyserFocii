@@ -320,6 +320,140 @@ private fun DrawScope.drawBotanicalPlant(
             }
             return
         }
+        growth >= 0.45f && species.canopyStyle == CanopyStyle.ORCHID -> {
+            // Graceful arched stem with layered star/orchid blossoms
+            val archX = tipX + w * 0.04f
+            drawLine(
+                color = trunkColor,
+                start = Offset(cx, groundY),
+                end = Offset(archX, tipY + h * 0.04f),
+                strokeWidth = 3.5.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            // Basal leaves
+            drawOval(
+                color = leafHighlight.copy(alpha = 0.7f),
+                topLeft = Offset(cx - w * 0.14f, groundY - h * 0.08f),
+                size = Size(w * 0.14f, h * 0.055f)
+            )
+            drawOval(
+                color = leafHighlight.copy(alpha = 0.7f),
+                topLeft = Offset(cx, groundY - h * 0.075f),
+                size = Size(w * 0.14f, h * 0.055f)
+            )
+            val petals = 6
+            val pRadius = canopyRadius * 0.75f
+            for (i in 0 until petals) {
+                val angle = (i * 60.0) * (Math.PI / 180.0)
+                val px = archX + (pRadius * 0.72f * cos(angle)).toFloat()
+                val py = (tipY + h * 0.04f) + (pRadius * 0.72f * sin(angle)).toFloat()
+                drawCircle(
+                    color = if (i % 2 == 0) leafMain else leafHighlight,
+                    radius = pRadius * 0.42f,
+                    center = Offset(px, py)
+                )
+            }
+            if (!isWithered) {
+                drawCircle(
+                    color = bloom,
+                    radius = pRadius * 0.28f,
+                    center = Offset(archX, tipY + h * 0.04f)
+                )
+            }
+            return
+        }
+        growth >= 0.45f && species.canopyStyle == CanopyStyle.PALM -> {
+            val crownX = tipX + w * 0.03f
+            val crownY = tipY + h * 0.03f
+            val trunkPath = Path().apply {
+                moveTo(cx - w * 0.022f, groundY)
+                quadraticTo(cx - w * 0.03f + sway * 0.3f, groundY - stemHeight * 0.55f, crownX, crownY)
+                quadraticTo(cx + w * 0.01f + sway * 0.3f, groundY - stemHeight * 0.55f, cx + w * 0.022f, groundY)
+                close()
+            }
+            drawPath(trunkPath, trunkColor)
+            val frondCount = 6
+            for (i in 0 until frondCount) {
+                val angle = (-165.0 + i * 30.0) * (Math.PI / 180.0)
+                val frondLen = w * 0.25f * growth
+                val fx = crownX + (frondLen * cos(angle)).toFloat() + sway * 0.5f
+                val fy = crownY + (frondLen * sin(angle)).toFloat() + h * 0.05f
+                drawLine(
+                    color = if (i % 2 == 0) leafMain else leafHighlight,
+                    start = Offset(crownX, crownY),
+                    end = Offset(fx, fy),
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            if (!isWithered) {
+                drawCircle(color = bloom, radius = 3.5.dp.toPx(), center = Offset(crownX - 4.dp.toPx(), crownY + 4.dp.toPx()))
+                drawCircle(color = bloom, radius = 3.5.dp.toPx(), center = Offset(crownX + 4.dp.toPx(), crownY + 4.dp.toPx()))
+            }
+            return
+        }
+        growth >= 0.45f && species.canopyStyle == CanopyStyle.BANYAN -> {
+            // Wide banyan trunk + aerial prop roots
+            drawRoundRect(
+                color = trunkColor,
+                topLeft = Offset(cx - w * 0.035f, groundY - stemHeight * 0.58f),
+                size = Size(w * 0.07f, stemHeight * 0.58f),
+                cornerRadius = CornerRadius(6f, 6f)
+            )
+            listOf(-w * 0.14f, -w * 0.07f, w * 0.08f, w * 0.15f).forEach { rx ->
+                drawLine(
+                    color = trunkColor.copy(alpha = 0.72f),
+                    start = Offset(tipX + rx, tipY + canopyRadius * 0.3f),
+                    end = Offset(cx + rx * 0.9f, groundY),
+                    strokeWidth = 2.2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            val wideClusters = listOf(
+                Offset(-w * 0.16f, canopyRadius * 0.25f) to 0.75f,
+                Offset(w * 0.16f, canopyRadius * 0.25f) to 0.75f,
+                Offset(-w * 0.08f, -canopyRadius * 0.22f) to 0.88f,
+                Offset(w * 0.08f, -canopyRadius * 0.22f) to 0.88f,
+                Offset(0f, -canopyRadius * 0.42f) to 0.95f
+            )
+            wideClusters.forEachIndexed { idx, (off, sc) ->
+                drawCircle(
+                    color = if (idx % 2 == 0) leafMain else leafHighlight,
+                    radius = canopyRadius * sc * 0.72f,
+                    center = Offset(tipX + off.x, tipY + off.y)
+                )
+            }
+            return
+        }
+        growth >= 0.45f && species.canopyStyle == CanopyStyle.AURORA_TREE -> {
+            // Luminous polar trunk + aurora ribbon canopy
+            drawLine(
+                color = trunkColor,
+                start = Offset(cx, groundY),
+                end = Offset(tipX, tipY + canopyRadius * 0.15f),
+                strokeWidth = 5.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawOval(
+                brush = Brush.linearGradient(listOf(leafMain.copy(alpha = 0.88f), leafHighlight.copy(alpha = 0.88f), bloom.copy(alpha = 0.75f))),
+                topLeft = Offset(tipX - canopyRadius * 1.45f, tipY - canopyRadius * 0.9f),
+                size = Size(canopyRadius * 2.9f, canopyRadius * 1.6f)
+            )
+            drawCircle(
+                color = leafHighlight.copy(alpha = 0.65f),
+                radius = canopyRadius * 0.78f,
+                center = Offset(tipX, tipY - canopyRadius * 0.35f)
+            )
+            if (growth >= 0.75f && !isWithered) {
+                for (i in 0 until 7) {
+                    val angle = (i * 51.4) * (Math.PI / 180.0)
+                    val sx = tipX + (canopyRadius * 1.05f * cos(angle)).toFloat()
+                    val sy = tipY - canopyRadius * 0.1f + (canopyRadius * 0.55f * sin(angle)).toFloat()
+                    drawCircle(color = bloom, radius = 3.dp.toPx(), center = Offset(sx, sy))
+                }
+            }
+            return
+        }
     }
 
     // Standard organic trunk & branches (Oak, Blossom, Fern, Ginkgo, Willow, Celestial)

@@ -93,6 +93,7 @@ fun AccountAuthModal(
                         avatarPath = prefs.avatarPath,
                         avatarBase64 = prefs.avatarBase64,
                         size = 84.dp,
+                        frameId = prefs.activeFrameId,
                         onClick = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -150,9 +151,9 @@ fun AccountAuthModal(
                         }
                     } else {
                         Text(
-                            text = "Username-only local account",
+                            text = "Email verification required",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = glass.textSecondary
+                            color = glass.witherCoral
                         )
                     }
 
@@ -228,14 +229,14 @@ fun AccountAuthModal(
                         Text("Sign Out")
                     }
                 } else {
-                    // Signed-Out Auth Flows (Sign In / Sign Up / Verify Email OTP / Recovery)
+                    // Signed-Out Auth Flows (Sign In / Sign Up / Link Verification / Recovery)
                     Text(
                         text = when (uiState.authStep) {
                             AuthFlowStep.SIGN_IN -> "Welcome Back"
                             AuthFlowStep.SIGN_UP -> "Create Account"
-                            AuthFlowStep.VERIFY_EMAIL_OTP -> "Verify Your Email"
+                            AuthFlowStep.VERIFY_EMAIL_LINK -> "Verify Your Email"
                             AuthFlowStep.RECOVER_SEND -> "Recover Account"
-                            AuthFlowStep.RECOVER_VERIFY -> "Reset Password"
+                            AuthFlowStep.RECOVER_SET_PASSWORD -> "Set New Password"
                         },
                         style = MaterialTheme.typography.headlineMedium,
                         color = glass.textPrimary
@@ -329,7 +330,7 @@ fun AccountAuthModal(
                             OutlinedTextField(
                                 value = email,
                                 onValueChange = { email = it },
-                                label = { Text("Email (optional, verified if given)") },
+                                label = { Text("Email (required — verified via link)") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -348,7 +349,7 @@ fun AccountAuthModal(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Adding an email verifies your account via OTP and enables password recovery, cloud sync, and verified roles.",
+                                text = "Email verification via Supabase confirmation link is required for all accounts.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = glass.textSecondary
                             )
@@ -368,56 +369,43 @@ fun AccountAuthModal(
                             }
                         }
 
-                        AuthFlowStep.VERIFY_EMAIL_OTP -> {
-                            var otp by remember { mutableStateOf("") }
+                        AuthFlowStep.VERIFY_EMAIL_LINK -> {
                             Icon(
                                 imageVector = Icons.Rounded.MarkEmailRead,
-                                contentDescription = "Verify email",
+                                contentDescription = "Verify email link",
                                 tint = glass.accentPrimary,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(40.dp)
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Enter the 6-digit verification code sent to ${uiState.pendingVerificationEmail}. (In Supabase Email Templates, use {{ .Token }} instead of {{ .ConfirmationURL }} to send 6-digit OTPs.)",
+                                text = "We sent a confirmation link to ${uiState.pendingVerificationEmail}. Open your email and tap the verification link provided by Supabase to activate your account.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = glass.textSecondary
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedTextField(
-                                value = otp,
-                                onValueChange = { otp = it },
-                                label = { Text("Verification Code (OTP)") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("verify_otp_input")
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(14.dp))
                             Button(
-                                onClick = { viewModel.verifyEmailOtp(otp) },
-                                enabled = !uiState.isBusy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("verify_otp_submit_button")
-                            ) {
-                                Text("Verify OTP & Continue")
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            OutlinedButton(
                                 onClick = { viewModel.completeVerificationAfterLinkClick() },
                                 enabled = !uiState.isBusy,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("verify_link_clicked_button")
                             ) {
-                                Text("I Clicked the Email Link — Sign In")
+                                if (uiState.isBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text("I Verified My Email — Sign In")
+                                }
                             }
+                            Spacer(modifier = Modifier.height(6.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                TextButton(onClick = { viewModel.resendVerificationOtp() }) {
-                                    Text("Resend Code")
+                                TextButton(
+                                    onClick = { viewModel.resendVerificationLink() },
+                                    modifier = Modifier.testTag("resend_verification_link_button")
+                                ) {
+                                    Text("Resend Link")
                                 }
                                 TextButton(onClick = { viewModel.setAuthStep(AuthFlowStep.SIGN_IN) }) {
                                     Text("Back to Sign In")
@@ -428,7 +416,7 @@ fun AccountAuthModal(
                         AuthFlowStep.RECOVER_SEND -> {
                             var recoveryId by remember { mutableStateOf("") }
                             Text(
-                                text = "Enter your verified email or username to receive an account recovery OTP.",
+                                text = "Enter your verified email or username to receive a password recovery link.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = glass.textSecondary
                             )
@@ -444,38 +432,31 @@ fun AccountAuthModal(
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Button(
-                                onClick = { viewModel.sendRecoveryOtp(recoveryId) },
+                                onClick = { viewModel.sendRecoveryLink(recoveryId) },
                                 enabled = !uiState.isBusy,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("send_recovery_otp_button")
+                                    .testTag("send_recovery_link_button")
                             ) {
-                                Text("Send Recovery Code")
+                                if (uiState.isBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text("Send Recovery Link")
+                                }
                             }
                             TextButton(onClick = { viewModel.setAuthStep(AuthFlowStep.SIGN_IN) }) {
                                 Text("Back to Sign In")
                             }
                         }
 
-                        AuthFlowStep.RECOVER_VERIFY -> {
-                            var otp by remember { mutableStateOf("") }
+                        AuthFlowStep.RECOVER_SET_PASSWORD -> {
                             var newPassword by remember { mutableStateOf("") }
                             Text(
-                                text = "Enter the recovery code sent to ${uiState.pendingRecoveryEmail} and choose a new password.",
+                                text = "Email link verified! Enter a new password (6+ characters) to complete account recovery.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = glass.textSecondary
                             )
                             Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedTextField(
-                                value = otp,
-                                onValueChange = { otp = it },
-                                label = { Text("Recovery OTP Code") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("recovery_otp_input")
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
                             OutlinedTextField(
                                 value = newPassword,
                                 onValueChange = { newPassword = it },
@@ -488,13 +469,17 @@ fun AccountAuthModal(
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Button(
-                                onClick = { viewModel.verifyRecoveryAndReset(otp, newPassword) },
+                                onClick = { viewModel.resetPasswordAfterRecoveryLink(newPassword) },
                                 enabled = !uiState.isBusy,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("recovery_reset_submit_button")
                             ) {
-                                Text("Verify & Reset Password")
+                                if (uiState.isBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text("Save New Password")
+                                }
                             }
                             TextButton(onClick = { viewModel.setAuthStep(AuthFlowStep.SIGN_IN) }) {
                                 Text("Cancel")

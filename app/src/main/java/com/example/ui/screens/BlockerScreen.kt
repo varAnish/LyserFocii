@@ -142,7 +142,7 @@ fun BlockerScreen(
                                     color = glass.textPrimary
                                 )
                                 Text(
-                                    text = "Intercepts blacklisted apps immediately while focus timer runs.",
+                                    text = "Strictly blocks blacklisted apps under a full-screen Focus Shield the entire time they stay open.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = glass.textSecondary
                                 )

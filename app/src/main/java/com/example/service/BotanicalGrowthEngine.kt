@@ -42,7 +42,8 @@ class BotanicalGrowthEngine(
         blockedPackages: Set<String>,
         selfPackage: String,
         hasOverlayPermission: Boolean,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        strictShieldLock: Boolean = false
     ): BotanicalTransitionResult {
         if (growthState != BotanicalGrowthState.PLANT_GROWING || event == null) {
             return BotanicalTransitionResult.KeepGrowing
@@ -62,7 +63,17 @@ class BotanicalGrowthEngine(
             return BotanicalTransitionResult.KeepGrowing
         }
 
-        // A blacklisted app is in the foreground according to UsageStatsManager
+        // Strict Mode Enhancement: Keep the shield overlay pinned continuously whenever a
+        // blacklisted app is opened during a focus session so the user cannot enter/use it.
+        if (strictShieldLock && hasOverlayPermission) {
+            activeViolationPkg = pkg
+            if (violationStartedAtMs == 0L) {
+                violationStartedAtMs = nowMs
+            }
+            return BotanicalTransitionResult.ShowShieldWarning(packageName = pkg)
+        }
+
+        // Non-strict fallback: after staying beyond grace window (or repeated attempts), wither plant.
         if (activeViolationPkg != pkg) {
             activeViolationPkg = pkg
             violationStartedAtMs = nowMs
@@ -70,8 +81,6 @@ class BotanicalGrowthEngine(
         }
 
         val elapsedInBlockedApp = nowMs - violationStartedAtMs
-        // Without overlay permission or after staying in a blocked app beyond the grace window
-        // (or repeated distraction attempts), wither the growing plant immediately.
         if (!hasOverlayPermission || elapsedInBlockedApp >= graceWindowMs || violationCount >= 3) {
             return BotanicalTransitionResult.WitherPlant(
                 packageName = pkg,

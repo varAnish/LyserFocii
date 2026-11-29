@@ -3,10 +3,11 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.DailyGiftClaimResult
 import com.example.data.FocusRepository
 import com.example.data.SyncResult
 import com.example.data.local.AppPreferences
-import com.example.data.local.UnlockedItemEntity
+import com.example.data.model.ProfileFrameId
 import com.example.data.remote.SupabaseConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +21,9 @@ data class ConservatoryUiState(
     val unlockedSpeciesIds: Set<String> = setOf("emerald_oak"),
     val unlockedSoundIds: Set<String> = setOf("none", "rain", "white_noise"),
     val unlockedThemeIds: Set<String> = setOf("botanical"),
+    val unlockedFrameIds: Set<String> = setOf(ProfileFrameId.NONE.id),
+    val canClaimDailyGift: Boolean = true,
+    val dailyGiftPopupMessage: String? = null,
     val isSupabaseConfigured: Boolean = SupabaseConfig.isConfigured,
     val isAuthBusy: Boolean = false,
     val statusMessage: String? = null,
@@ -32,19 +36,25 @@ class ConservatoryViewModel(
 
     private val isBusy = MutableStateFlow(false)
     private val statusMsg = MutableStateFlow<Pair<String, Boolean>?>(null)
+    private val giftBannerMsg = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<ConservatoryUiState> = combine(
         repository.preferencesFlow,
         repository.unlockedItemsFlow,
         isBusy,
-        statusMsg
-    ) { prefs, unlocks, busy, msg ->
+        statusMsg,
+        giftBannerMsg
+    ) { prefs, unlocks, busy, msg, giftMsg ->
+        val todayIndex = repository.currentLocalDayIndex()
         ConservatoryUiState(
             preferences = prefs,
             unlockedSpeciesIds = unlocks.filter { it.itemType == "SPECIES" }.map { it.itemId }.toSet() + "emerald_oak",
             unlockedSoundIds = unlocks.filter { it.itemType == "SOUND" }.map { it.itemId }.toSet() +
                 setOf("none", "rain", "white_noise"),
             unlockedThemeIds = unlocks.filter { it.itemType == "THEME" }.map { it.itemId }.toSet() + "botanical",
+            unlockedFrameIds = unlocks.filter { it.itemType == "FRAME" }.map { it.itemId }.toSet() + ProfileFrameId.NONE.id,
+            canClaimDailyGift = prefs.lastDailyGiftDayIndex != todayIndex,
+            dailyGiftPopupMessage = giftMsg,
             isSupabaseConfigured = SupabaseConfig.isConfigured,
             isAuthBusy = busy,
             statusMessage = msg?.first,
@@ -67,6 +77,7 @@ class ConservatoryViewModel(
                     "SPECIES" -> repository.selectSpecies(itemId)
                     "SOUND" -> repository.selectSound(itemId)
                     "THEME" -> repository.selectGlassTheme(itemId)
+                    "FRAME" -> repository.selectFrame(itemId)
                 }
                 statusMsg.value = "Equipped!" to false
             } else {
@@ -78,6 +89,25 @@ class ConservatoryViewModel(
                 }
             }
         }
+    }
+
+    fun claimDailyGift() {
+        viewModelScope.launch {
+            when (val res = repository.claimDailyGift()) {
+                is DailyGiftClaimResult.Claimed -> {
+                    giftBannerMsg.value = res.summaryMessage
+                    statusMsg.value = res.summaryMessage to false
+                }
+                is DailyGiftClaimResult.AlreadyClaimed -> {
+                    giftBannerMsg.value = res.message
+                    statusMsg.value = res.message to false
+                }
+            }
+        }
+    }
+
+    fun dismissDailyGiftPopup() {
+        giftBannerMsg.value = null
     }
 
     fun syncNow() {
@@ -94,7 +124,7 @@ class ConservatoryViewModel(
     fun signOut() {
         viewModelScope.launch {
             repository.signOut()
-            statusMsg.value = "Signed out. Offline Room cache remains intact." to false
+            statusMsg.value = "Signed out." to false
         }
     }
 

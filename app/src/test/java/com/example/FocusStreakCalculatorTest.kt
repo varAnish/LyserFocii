@@ -74,4 +74,39 @@ class FocusStreakCalculatorTest {
         assertEquals(0, summary.activeDaysLast7)
         assertEquals(0, summary.goalMetDaysLast7)
     }
+
+    @Test
+    fun `single missed day extends study streak while two missed days reset it`() {
+        val nowCal = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 28, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        // Focused today (0) and 2 days ago (2) and 3 days ago (3) -> 1 day missed (yesterday), streak extends to 3!
+        val extendedSessions = listOf(
+            sessionAtDaysAgo(0, 40, nowCal),
+            sessionAtDaysAgo(2, 45, nowCal),
+            sessionAtDaysAgo(3, 60, nowCal)
+        )
+        val extendedSummary = FocusStreakCalculator.calculateStreaks(
+            completedSessions = extendedSessions,
+            dailyGoalMinutes = 60,
+            nowMs = nowCal.timeInMillis
+        )
+        assertEquals(3, extendedSummary.currentStreakDays)
+        assertEquals(1, extendedSummary.streakExtendedDays)
+        assertEquals(true, extendedSummary.wasExtendedViaGrace)
+
+        // Focused today (0) and 3 days ago (3) -> 2 days missed, streak resets to 1
+        val brokenSessions = listOf(
+            sessionAtDaysAgo(0, 40, nowCal),
+            sessionAtDaysAgo(3, 60, nowCal)
+        )
+        val brokenSummary = FocusStreakCalculator.calculateStreaks(
+            completedSessions = brokenSessions,
+            dailyGoalMinutes = 60,
+            nowMs = nowCal.timeInMillis
+        )
+        assertEquals(1, brokenSummary.currentStreakDays)
+        assertEquals(false, brokenSummary.wasExtendedViaGrace)
+    }
 }

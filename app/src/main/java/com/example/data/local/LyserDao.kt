@@ -27,6 +27,9 @@ interface LyserDao {
     @Query("SELECT COALESCE(SUM(actualSeconds), 0) FROM focus_sessions WHERE status = 'COMPLETED'")
     suspend fun getTotalCompletedSeconds(): Int
 
+    @Query("SELECT COALESCE(SUM(actualSeconds), 0) FROM focus_sessions WHERE status = 'COMPLETED' AND startedAt >= :sinceMs")
+    suspend fun getCompletedSecondsSince(sinceMs: Long): Int
+
     // Tags
     @Query("SELECT * FROM focus_tags ORDER BY isDefault DESC, name ASC")
     fun observeAllTags(): Flow<List<FocusTagEntity>>
@@ -109,6 +112,9 @@ interface LyserDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAccount(account: LocalAccountEntity)
+
+    @Query("DELETE FROM local_accounts WHERE email IS NULL OR trim(email) = '' OR emailVerified = 0")
+    suspend fun deleteUnverifiedAccounts(): Int
 
     // Study Groups
     @Query("SELECT * FROM study_groups ORDER BY createdAt DESC")

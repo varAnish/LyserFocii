@@ -79,6 +79,7 @@ class FocusForegroundService : Service() {
                 return START_STICKY
             }
             ACTION_START, null -> {
+                usageMonitor?.clearCachedEvent()
                 startForeground(NOTIFICATION_ID, buildNotification(container.sessionManager.state.value))
                 startTimerLoop()
                 startBlockerLoop()
@@ -119,7 +120,7 @@ class FocusForegroundService : Service() {
 
         blockerJob = serviceScope.launch(Dispatchers.Default) {
             while (isActive) {
-                delay(750L)
+                delay(350L)
                 val timerState = container.sessionManager.state.value
                 if (!timerState.isRunning || timerState.isPaused || timerState.phase == SessionPhase.BREAK) {
                     overlayManager?.dismiss()
@@ -127,7 +128,7 @@ class FocusForegroundService : Service() {
                 }
 
                 val prefs = container.repository.preferencesFlow.first()
-                if (!prefs.strictBlockingEnabled || !InstalledAppsHelper.hasUsageStatsPermission(this@FocusForegroundService)) {
+                if (!InstalledAppsHelper.hasUsageStatsPermission(this@FocusForegroundService)) {
                     continue
                 }
 
@@ -141,7 +142,8 @@ class FocusForegroundService : Service() {
                         event = latestEvent,
                         blockedPackages = blockedSet,
                         selfPackage = packageName,
-                        hasOverlayPermission = hasOverlay
+                        hasOverlayPermission = hasOverlay,
+                        strictShieldLock = prefs.strictBlockingEnabled
                     )
                 ) {
                     BotanicalTransitionResult.KeepGrowing -> {
@@ -152,7 +154,8 @@ class FocusForegroundService : Service() {
                         logDistractionOnce(container, transition.packageName, label, timerState.sessionId)
                         overlayManager?.showOrUpdate(
                             appLabel = label,
-                            remainingFormatted = formatTime(timerState.remainingSeconds)
+                            remainingFormatted = formatTime(timerState.remainingSeconds),
+                            strictMode = prefs.strictBlockingEnabled
                         )
                     }
                     is BotanicalTransitionResult.WitherPlant -> {
@@ -205,6 +208,7 @@ class FocusForegroundService : Service() {
     private fun stopAllLoops() {
         timerJob?.cancel()
         blockerJob?.cancel()
+        usageMonitor?.clearCachedEvent()
         overlayManager?.dismiss()
         (application as LyserFociiApp).container.soundscapeEngine.stop()
     }

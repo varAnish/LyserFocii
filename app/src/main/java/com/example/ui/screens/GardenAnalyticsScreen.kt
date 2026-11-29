@@ -132,6 +132,7 @@ fun GardenAnalyticsScreen(
             DailyFocusStreakTrackerCard(
                 currentStreakDays = uiState.currentStreakDays,
                 longestStreakDays = uiState.longestStreakDays,
+                wasExtendedViaGrace = uiState.wasExtendedViaGrace,
                 activeDaysLast7 = uiState.activeDaysLast7,
                 goalMetDaysLast7 = uiState.goalMetDaysLast7,
                 weeklyStats = uiState.weeklyChart
@@ -777,6 +778,7 @@ private fun DailyGoalRadialProgressIndicator(
 private fun DailyFocusStreakTrackerCard(
     currentStreakDays: Int,
     longestStreakDays: Int,
+    wasExtendedViaGrace: Boolean,
     activeDaysLast7: Int,
     goalMetDaysLast7: Int,
     weeklyStats: List<DailyFocusStat>
@@ -918,6 +920,18 @@ private fun DailyFocusStreakTrackerCard(
             text = "$currentStreakDays-day active streak • $activeDaysLast7/7 days focused • $goalMetDaysLast7/7 daily goals met",
             style = MaterialTheme.typography.bodyMedium,
             color = glass.textSecondary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (wasExtendedViaGrace) {
+                "1-day miss grace active — your streak was automatically extended!"
+            } else {
+                "Streak Protection: missing 1 day automatically extends your streak."
+            },
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (wasExtendedViaGrace) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = if (wasExtendedViaGrace) glass.coinGold else glass.accentPrimary
         )
     }
 }

@@ -9,15 +9,22 @@ class UsageStatsMonitor(private val context: Context) {
     private val usageStatsManager =
         context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
 
+    @Volatile
+    private var lastKnownEvent: UsageAccessEvent? = null
+
+    fun clearCachedEvent() {
+        lastKnownEvent = null
+    }
+
     fun getLatestForegroundEvent(): UsageAccessEvent? {
         if (!InstalledAppsHelper.hasUsageStatsPermission(context)) return null
-        val manager = usageStatsManager ?: return null
+        val manager = usageStatsManager ?: return lastKnownEvent
         val endTime = System.currentTimeMillis()
-        val startTime = endTime - 15_000L
-        val events = manager.queryEvents(startTime, endTime) ?: return null
+        val startTime = endTime - 60_000L
+        val events = manager.queryEvents(startTime, endTime) ?: return lastKnownEvent
         val event = UsageEvents.Event()
         var latestPackage: String? = null
-        var latestTimestamp = 0L
+        var latestTimestamp = lastKnownEvent?.timestampMs ?: 0L
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
@@ -29,13 +36,14 @@ class UsageStatsMonitor(private val context: Context) {
                 latestPackage = event.packageName
             }
         }
-        return latestPackage?.let {
-            UsageAccessEvent(
-                packageName = it,
+        if (latestPackage != null) {
+            lastKnownEvent = UsageAccessEvent(
+                packageName = latestPackage,
                 isForegroundResume = true,
                 timestampMs = latestTimestamp
             )
         }
+        return lastKnownEvent
     }
 
     fun getForegroundPackage(): String? = getLatestForegroundEvent()?.packageName

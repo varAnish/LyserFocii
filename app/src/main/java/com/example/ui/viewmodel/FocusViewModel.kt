@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.audio.SoundscapeEngine
+import com.example.data.DailyGiftClaimResult
 import com.example.data.FocusRepository
 import com.example.data.local.AppPreferences
 import com.example.data.local.FocusTagEntity
@@ -26,7 +27,9 @@ data class FocusUiState(
     val selectedMode: TimerMode = TimerMode.POMODORO,
     val unlockedSpeciesIds: Set<String> = setOf("emerald_oak"),
     val unlockedSoundIds: Set<String> = setOf("none", "rain", "white_noise"),
-    val blockedAppCount: Int = 0
+    val blockedAppCount: Int = 0,
+    val canClaimDailyGift: Boolean = false,
+    val dailyGiftMessage: String? = null
 )
 
 class FocusViewModel(
@@ -37,6 +40,7 @@ class FocusViewModel(
 
     private val selectedMode = MutableStateFlow(TimerMode.POMODORO)
     private val selectedTagId = MutableStateFlow("tag_coding")
+    private val dailyGiftMessage = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<FocusUiState> = combine(
         sessionManager.state,
@@ -45,7 +49,8 @@ class FocusViewModel(
         repository.unlockedItemsFlow,
         repository.blockedAppsFlow,
         selectedMode,
-        selectedTagId
+        selectedTagId,
+        dailyGiftMessage
     ) { values ->
         val timer = values[0] as ActiveTimerState
         val prefs = values[1] as AppPreferences
@@ -57,6 +62,7 @@ class FocusViewModel(
         val apps = values[4] as List<com.example.data.local.BlockedAppEntity>
         val mode = values[5] as TimerMode
         val tagId = values[6] as String
+        val giftMsg = values[7] as String?
 
         val resolvedTagId = if (tags.any { it.id == tagId }) tagId else tags.firstOrNull()?.id ?: "tag_coding"
         FocusUiState(
@@ -68,7 +74,9 @@ class FocusViewModel(
             unlockedSpeciesIds = unlocks.filter { it.itemType == "SPECIES" }.map { it.itemId }.toSet() + "emerald_oak",
             unlockedSoundIds = unlocks.filter { it.itemType == "SOUND" }.map { it.itemId }.toSet() +
                 setOf("none", "rain", "white_noise"),
-            blockedAppCount = apps.count { it.isBlocked }
+            blockedAppCount = apps.count { it.isBlocked },
+            canClaimDailyGift = prefs.lastDailyGiftDayIndex != repository.currentLocalDayIndex(),
+            dailyGiftMessage = giftMsg
         )
     }.stateIn(
         scope = viewModelScope,
@@ -152,6 +160,19 @@ class FocusViewModel(
     }
 
     fun dismissOutcome() = sessionManager.dismissOutcome()
+
+    fun claimDailyGift() {
+        viewModelScope.launch {
+            when (val res = repository.claimDailyGift()) {
+                is DailyGiftClaimResult.Claimed -> dailyGiftMessage.value = res.summaryMessage
+                is DailyGiftClaimResult.AlreadyClaimed -> dailyGiftMessage.value = res.message
+            }
+        }
+    }
+
+    fun dismissDailyGiftMessage() {
+        dailyGiftMessage.value = null
+    }
 
     class Factory(
         private val repository: FocusRepository,

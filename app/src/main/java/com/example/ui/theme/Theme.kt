@@ -71,7 +71,11 @@ fun LyserFociiTheme(
         GlassThemeId.TWILIGHT_AMETHYST -> if (useDark) TwilightAmethystDark else TwilightAmethystLight
         GlassThemeId.OCEANIC_SAPPHIRE -> if (useDark) OceanicSapphireDark else OceanicSapphireLight
         GlassThemeId.CRIMSON_MAPLE -> if (useDark) CrimsonMapleDark else CrimsonMapleLight
+        GlassThemeId.MIDNIGHT_CYBER -> if (useDark) MidnightCyberDark else MidnightCyberLight
+        GlassThemeId.LAVENDER_MIST -> if (useDark) LavenderMistDark else LavenderMistLight
         GlassThemeId.SOLAR_OBSIDIAN -> if (useDark) SolarObsidianDark else SolarObsidianLight
+        GlassThemeId.FOREST_MOSS -> if (useDark) ForestMossDark else ForestMossLight
+        GlassThemeId.CELESTIAL_AURORA -> if (useDark) CelestialAuroraDark else CelestialAuroraLight
     }
 
     val secondary = when (glassThemeId) {
@@ -82,7 +86,11 @@ fun LyserFociiTheme(
         GlassThemeId.TWILIGHT_AMETHYST -> if (useDark) AuroraTealDark else AuroraTealLight
         GlassThemeId.OCEANIC_SAPPHIRE -> if (useDark) AuroraTealDark else AuroraTealLight
         GlassThemeId.CRIMSON_MAPLE -> if (useDark) SunlitAmberDark else SunlitAmberLight
+        GlassThemeId.MIDNIGHT_CYBER -> if (useDark) CelestialAuroraDark else CelestialAuroraLight
+        GlassThemeId.LAVENDER_MIST -> if (useDark) RoseQuartzDark else RoseQuartzLight
         GlassThemeId.SOLAR_OBSIDIAN -> if (useDark) EmeraldPrimaryDark else EmeraldPrimaryLight
+        GlassThemeId.FOREST_MOSS -> if (useDark) SunlitAmberDark else SunlitAmberLight
+        GlassThemeId.CELESTIAL_AURORA -> if (useDark) LavenderMistDark else LavenderMistLight
     }
 
     val glassColors = if (useDark) {

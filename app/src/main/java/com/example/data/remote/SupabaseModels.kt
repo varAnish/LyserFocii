@@ -17,14 +17,7 @@ data class AuthSignUpRequest(
 )
 
 @JsonClass(generateAdapter = true)
-data class VerifyOtpRequest(
-    val email: String,
-    val token: String,
-    val type: String // "signup", "recovery", "email_change"
-)
-
-@JsonClass(generateAdapter = true)
-data class ResendOtpRequest(
+data class ResendVerificationRequest(
     val email: String,
     val type: String = "signup"
 )
@@ -87,7 +80,10 @@ data class RemoteProfileDto(
     @Json(name = "coin_balance") val coinBalance: Int = 80,
     @Json(name = "active_species_id") val activeSpeciesId: String = "emerald_oak",
     @Json(name = "active_theme_id") val activeThemeId: String = "botanical",
+    @Json(name = "active_frame_id") val activeFrameId: String = "none",
     @Json(name = "total_focus_minutes") val totalFocusMinutes: Int = 0,
+    @Json(name = "season_id") val seasonId: String = "",
+    @Json(name = "season_focus_minutes") val seasonFocusMinutes: Int = 0,
     @Json(name = "updated_at") val updatedAt: Long = 0L
 )
 
@@ -185,10 +181,35 @@ data class LeaderboardEntryDto(
     val username: String,
     @Json(name = "avatar_data") val avatarData: String? = null,
     @Json(name = "total_focus_minutes") val totalFocusMinutes: Int = 0,
-    @Json(name = "active_species_id") val activeSpeciesId: String = "emerald_oak"
+    @Json(name = "active_species_id") val activeSpeciesId: String = "emerald_oak",
+    @Json(name = "active_frame_id") val activeFrameId: String = "none",
+    @Json(name = "season_id") val seasonId: String = "",
+    @Json(name = "season_focus_minutes") val seasonFocusMinutes: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class HallOfFameWinnerDto(
+    val id: String = "",
+    @Json(name = "season_id") val seasonId: String = "",
+    @Json(name = "season_label") val seasonLabel: String = "",
+    val rank: Int = 1,
+    val username: String = "Scholar",
+    @Json(name = "focus_minutes") val focusMinutes: Int = 0,
+    @Json(name = "recorded_at") val recordedAt: Long = 0L
 )
 
 const val SUPABASE_SETUP_SQL = """-- Run this in your Supabase SQL Editor (safe to re-run!)
+-- 1. Delete all accounts with missing or unverified emails
+delete from public.user_profiles
+where user_id in (
+  select id from auth.users
+  where email is null or email_confirmed_at is null
+);
+
+delete from auth.users
+where email is null or email_confirmed_at is null;
+
+-- 2. Core user profiles (with seasonal focus tracking & animated avatar frames)
 create table if not exists public.user_profiles (
   user_id uuid primary key references auth.users(id) on delete cascade,
   username text unique not null,
@@ -197,12 +218,18 @@ create table if not exists public.user_profiles (
   coin_balance integer not null default 80,
   active_species_id text not null default 'emerald_oak',
   active_theme_id text not null default 'botanical',
+  active_frame_id text not null default 'none',
   total_focus_minutes integer not null default 0,
+  season_id text not null default '',
+  season_focus_minutes integer not null default 0,
   updated_at bigint not null default 0
 );
 
 alter table public.user_profiles
-  add column if not exists total_focus_minutes integer not null default 0;
+  add column if not exists total_focus_minutes integer not null default 0,
+  add column if not exists active_frame_id text not null default 'none',
+  add column if not exists season_id text not null default '',
+  add column if not exists season_focus_minutes integer not null default 0;
 
 create table if not exists public.focus_tags (
   id text primary key,
@@ -272,14 +299,29 @@ create table if not exists public.coin_gifts (
   created_at bigint not null
 );
 
+-- 3. 3-Month Champions Hall of Fame (only top 3 winners' usernames per quarter)
+create table if not exists public.leaderboard_hall_of_fame (
+  id text primary key,
+  season_id text not null,
+  season_label text not null,
+  rank integer not null check (rank between 1 and 3),
+  username text not null,
+  focus_minutes integer not null default 0,
+  recorded_at bigint not null,
+  unique (season_id, rank)
+);
+
 create or replace function public.get_email_by_username(p_username text)
 returns text
 language sql
 security definer
 set search_path = public
 as $$
-  select email from public.user_profiles
-  where lower(username) = lower(p_username)
+  select up.email
+  from public.user_profiles up
+  join auth.users au on au.id = up.user_id
+  where lower(up.username) = lower(p_username)
+    and au.email_confirmed_at is not null
   limit 1;
 $$;
 
@@ -340,6 +382,64 @@ begin
 end;
 $$;
 
+create or replace function public.ensure_current_season_rollover()
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_current_season text := to_char(now() at time zone 'UTC', 'YYYY-"Q"Q');
+  v_prev_season text;
+  v_prev_label text;
+  v_now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+  for v_prev_season in
+    select distinct season_id
+    from public.user_profiles
+    where season_id <> ''
+      and season_id <> v_current_season
+      and season_focus_minutes > 0
+  loop
+    if not exists (
+      select 1 from public.leaderboard_hall_of_fame where season_id = v_prev_season
+    ) then
+      v_prev_label := replace(v_prev_season, '-', ' ');
+      insert into public.leaderboard_hall_of_fame (
+        id, season_id, season_label, rank, username, focus_minutes, recorded_at
+      )
+      select
+        v_prev_season || '_r' || ranked.rk,
+        v_prev_season,
+        v_prev_label,
+        ranked.rk,
+        ranked.username,
+        ranked.season_focus_minutes,
+        v_now_ms
+      from (
+        select
+          up.username,
+          up.season_focus_minutes,
+          row_number() over (order by up.season_focus_minutes desc, up.updated_at desc) as rk
+        from public.user_profiles up
+        where up.season_id = v_prev_season
+          and up.season_focus_minutes > 0
+      ) ranked
+      where ranked.rk <= 3
+      on conflict (season_id, rank) do nothing;
+    end if;
+  end loop;
+
+  update public.user_profiles
+  set season_focus_minutes = 0,
+      season_id = v_current_season
+  where season_id <> v_current_season;
+
+  return v_current_season;
+end;
+$$;
+
+drop function if exists public.get_study_leaderboard(integer);
 create or replace function public.get_study_leaderboard(
   p_limit integer default 50
 )
@@ -348,7 +448,51 @@ returns table (
   username text,
   avatar_data text,
   total_focus_minutes integer,
-  active_species_id text
+  active_species_id text,
+  active_frame_id text,
+  season_id text,
+  season_focus_minutes integer
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_season text;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in required to view the study leaderboard.';
+  end if;
+
+  v_season := public.ensure_current_season_rollover();
+
+  return query
+  select
+    up.user_id,
+    up.username,
+    up.avatar_data,
+    coalesce(up.season_focus_minutes, 0) as total_focus_minutes,
+    up.active_species_id,
+    coalesce(up.active_frame_id, 'none') as active_frame_id,
+    v_season as season_id,
+    coalesce(up.season_focus_minutes, 0) as season_focus_minutes
+  from public.user_profiles up
+  order by coalesce(up.season_focus_minutes, 0) desc, up.updated_at desc
+  limit least(greatest(coalesce(p_limit, 50), 1), 100);
+end;
+$$;
+
+create or replace function public.get_hall_of_fame(
+  p_limit integer default 60
+)
+returns table (
+  id text,
+  season_id text,
+  season_label text,
+  rank integer,
+  username text,
+  focus_minutes integer,
+  recorded_at bigint
 )
 language plpgsql
 security definer
@@ -356,19 +500,23 @@ set search_path = public
 as $$
 begin
   if auth.uid() is null then
-    raise exception 'Sign in required to view the study leaderboard.';
+    raise exception 'Sign in required to view 3-month champions.';
   end if;
+
+  perform public.ensure_current_season_rollover();
 
   return query
   select
-    up.user_id,
-    up.username,
-    up.avatar_data,
-    coalesce(up.total_focus_minutes, 0) as total_focus_minutes,
-    up.active_species_id
-  from public.user_profiles up
-  order by coalesce(up.total_focus_minutes, 0) desc, up.updated_at desc
-  limit least(greatest(coalesce(p_limit, 50), 1), 100);
+    hf.id,
+    hf.season_id,
+    hf.season_label,
+    hf.rank,
+    hf.username,
+    hf.focus_minutes,
+    hf.recorded_at
+  from public.leaderboard_hall_of_fame hf
+  order by hf.season_id desc, hf.rank asc
+  limit least(greatest(coalesce(p_limit, 60), 1), 120);
 end;
 $$;
 
@@ -379,6 +527,7 @@ alter table public.unlocked_items enable row level security;
 alter table public.study_groups enable row level security;
 alter table public.study_group_members enable row level security;
 alter table public.coin_gifts enable row level security;
+alter table public.leaderboard_hall_of_fame enable row level security;
 
 drop policy if exists "Users manage own profile" on public.user_profiles;
 create policy "Users manage own profile" on public.user_profiles
@@ -436,5 +585,9 @@ drop policy if exists "Recipients claim own coin gifts" on public.coin_gifts;
 create policy "Recipients claim own coin gifts" on public.coin_gifts
   for update using (auth.uid() = recipient_user_id)
   with check (auth.uid() = recipient_user_id);
+
+drop policy if exists "Authenticated users read hall of fame" on public.leaderboard_hall_of_fame;
+create policy "Authenticated users read hall of fame" on public.leaderboard_hall_of_fame
+  for select using (auth.role() = 'authenticated');
 
 notify pgrst, 'reload schema';"""

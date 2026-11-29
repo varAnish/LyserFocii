@@ -31,9 +31,9 @@ class SoundscapeEngine {
             val sampleRate = 22050
             val minBuf = AudioTrack.getMinBufferSize(
                 sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(4096)
+            ).coerceAtLeast(8192)
 
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
@@ -46,15 +46,15 @@ class SoundscapeEngine {
                     AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .build()
                 )
                 .setBufferSizeInBytes(minBuf)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
-            val chunkSize = 1024
-            val pcm = ShortArray(chunkSize)
+            val framesPerChunk = 1024
+            val pcm = ShortArray(framesPerChunk * 2)
             val rng = Random(System.currentTimeMillis())
 
             // Filter & synth state
@@ -67,6 +67,7 @@ class SoundscapeEngine {
             var dropletEnv = 0.0
             var dropletFreq = 900.0
             var thunderEnv = 0.0
+            var bowlEnv = 0.45
 
             val lofiChords = arrayOf(
                 doubleArrayOf(261.63, 329.63, 392.00, 493.88), // Cmaj7
@@ -79,7 +80,7 @@ class SoundscapeEngine {
                 track.play()
                 while (isPlayingFlag) {
                     val activeVol = volume
-                    for (i in 0 until chunkSize) {
+                    for (i in 0 until framesPerChunk) {
                         val t = sampleIndex.toDouble() / sampleRate
                         val white = rng.nextDouble(-1.0, 1.0)
                         // Pink noise approximation
@@ -88,10 +89,15 @@ class SoundscapeEngine {
                         pinkB2 = 0.57000 * pinkB2 + white * 1.0526913
                         val pink = (pinkB0 + pinkB1 + pinkB2 + white * 0.1848) * 0.14
 
-                        val rawSample = when (currentSound) {
+                        var leftSample: Double
+                        var rightSample: Double
+
+                        when (currentSound) {
                             SoundscapeId.WHITE_NOISE -> {
                                 lpState = lpState * 0.78 + pink * 0.22
-                                lpState * 0.85
+                                val s = lpState * 0.85
+                                leftSample = s
+                                rightSample = s
                             }
                             SoundscapeId.RAIN -> {
                                 lpState = lpState * 0.84 + pink * 0.16
@@ -101,18 +107,22 @@ class SoundscapeEngine {
                                 }
                                 val drop = dropletEnv * sin(2.0 * PI * dropletFreq * t)
                                 dropletEnv *= 0.994
-                                (lpState * 0.95 + drop)
+                                val s = lpState * 0.95 + drop
+                                leftSample = s
+                                rightSample = s
                             }
                             SoundscapeId.OCEAN_WAVES -> {
                                 val waveSwell = 0.28 + 0.72 * (0.5 + 0.5 * sin(2.0 * PI * 0.11 * t))
                                 lpState = lpState * 0.88 + pink * 0.12
                                 val surfFoam = white * 0.025 * waveSwell * waveSwell
-                                lpState * waveSwell * 1.2 + surfFoam
+                                val s = lpState * waveSwell * 1.2 + surfFoam
+                                leftSample = s
+                                rightSample = s
                             }
                             SoundscapeId.LOFI_BEATS -> {
-                                val beatPeriod = 60.0 / 72.0 // 72 BPM
-                                val barPos = (t % (beatPeriod * 8.0))
-                                val chordIdx = ((barPos / (beatPeriod * 2.0)).toInt()).coerceIn(0, 3)
+                                val beatPeriod = 60.0 / 72.0
+                                val barPos = t % (beatPeriod * 8.0)
+                                val chordIdx = (barPos / (beatPeriod * 2.0)).toInt().coerceIn(0, 3)
                                 val chord = lofiChords[chordIdx]
                                 val beatPhase = (t % beatPeriod) / beatPeriod
                                 val kick = if (beatPhase < 0.18) {
@@ -125,7 +135,9 @@ class SoundscapeEngine {
                                 }
                                 val vinylCrackle = pink * 0.12
                                 lpState = lpState * 0.72 + (pad + kick + vinylCrackle) * 0.28
-                                lpState * 1.15
+                                val s = lpState * 1.15
+                                leftSample = s
+                                rightSample = s
                             }
                             SoundscapeId.FOREST_WIND -> {
                                 val gust = 0.4 + 0.6 * (0.5 + 0.5 * sin(2.0 * PI * 0.08 * t + sin(2.0 * PI * 0.02 * t)))
@@ -136,7 +148,9 @@ class SoundscapeEngine {
                                 }
                                 val chirp = dropletEnv * sin(2.0 * PI * (dropletFreq + 120.0 * sin(2.0 * PI * 14.0 * t)) * t)
                                 dropletEnv *= 0.9965
-                                lpState * gust * 1.15 + chirp
+                                val s = lpState * gust * 1.15 + chirp
+                                leftSample = s
+                                rightSample = s
                             }
                             SoundscapeId.CAFE -> {
                                 lpState = lpState * 0.91 + pink * 0.09
@@ -147,7 +161,9 @@ class SoundscapeEngine {
                                 }
                                 val clink = dropletEnv * sin(2.0 * PI * dropletFreq * t)
                                 dropletEnv *= 0.996
-                                lpState * swell * 1.1 + clink
+                                val s = lpState * swell * 1.1 + clink
+                                leftSample = s
+                                rightSample = s
                             }
                             SoundscapeId.THUNDERSTORM -> {
                                 lpState = lpState * 0.82 + pink * 0.18
@@ -157,7 +173,9 @@ class SoundscapeEngine {
                                 deepState = deepState * 0.97 + white * 0.03
                                 val rumble = thunderEnv * deepState * 2.4
                                 thunderEnv *= 0.99992
-                                lpState * 0.95 + rumble
+                                val s = lpState * 0.95 + rumble
+                                leftSample = s
+                                rightSample = s
                             }
                             SoundscapeId.SOLFEGGIO_DRONE -> {
                                 val base = sin(2.0 * PI * 216.0 * t) * 0.20 +
@@ -165,20 +183,86 @@ class SoundscapeEngine {
                                     sin(2.0 * PI * 324.0 * t) * 0.10
                                 val shimmer = sin(2.0 * PI * 40.0 * t) * 0.04
                                 val breath = 0.78 + 0.22 * sin(2.0 * PI * 0.1 * t)
-                                (base * (1.0 + shimmer)) * breath + pink * 0.04
+                                val s = (base * (1.0 + shimmer)) * breath + pink * 0.04
+                                leftSample = s
+                                rightSample = s
                             }
-                            SoundscapeId.NONE -> 0.0
+                            SoundscapeId.NIGHT_CRICKETS -> {
+                                lpState = lpState * 0.89 + pink * 0.11
+                                val pulse = (sin(2.0 * PI * 2.2 * t)).coerceAtLeast(0.0)
+                                val trill = sin(2.0 * PI * 22.0 * t) * 0.5 + 0.5
+                                val cricket = 0.045 * pulse * trill * sin(2.0 * PI * 4150.0 * t)
+                                val cricket2 = 0.028 * (sin(2.0 * PI * 1.6 * t + 1.2)).coerceAtLeast(0.0) *
+                                    sin(2.0 * PI * 3880.0 * t)
+                                leftSample = lpState * 0.7 + cricket
+                                rightSample = lpState * 0.7 + cricket2
+                            }
+                            SoundscapeId.ALPHA_BINAURAL -> {
+                                // True stereo binaural beat: 200 Hz L vs 210 Hz R -> 10 Hz Alpha
+                                lpState = lpState * 0.86 + pink * 0.14
+                                val bed = lpState * 0.28
+                                leftSample = sin(2.0 * PI * 200.0 * t) * 0.22 + bed
+                                rightSample = sin(2.0 * PI * 210.0 * t) * 0.22 + bed
+                            }
+                            SoundscapeId.THETA_BINAURAL -> {
+                                // True stereo binaural beat: 180 Hz L vs 186 Hz R -> 6 Hz Theta
+                                lpState = lpState * 0.88 + pink * 0.12
+                                val bed = lpState * 0.25
+                                leftSample = sin(2.0 * PI * 180.0 * t) * 0.22 + bed
+                                rightSample = sin(2.0 * PI * 186.0 * t) * 0.22 + bed
+                            }
+                            SoundscapeId.ZEN_SINGING_BOWL -> {
+                                if (sampleIndex % (sampleRate * 7L) == 0L) {
+                                    bowlEnv = 0.42
+                                }
+                                val fundamental = sin(2.0 * PI * 256.0 * t) * 0.55 +
+                                    sin(2.0 * PI * 512.0 * t) * 0.26 +
+                                    sin(2.0 * PI * 772.0 * t) * 0.14
+                                val bowl = bowlEnv * fundamental
+                                bowlEnv = (bowlEnv * 0.99995).coerceAtLeast(0.05)
+                                lpState = lpState * 0.90 + pink * 0.10
+                                val pan = 0.5 + 0.15 * sin(2.0 * PI * 0.18 * t)
+                                leftSample = bowl * (0.85 + pan * 0.15) + lpState * 0.2
+                                rightSample = bowl * (1.0 - pan * 0.15) + lpState * 0.2
+                            }
+                            SoundscapeId.GAMMA_BINAURAL -> {
+                                // True stereo binaural beat: 220 Hz L vs 260 Hz R -> 40 Hz Gamma
+                                lpState = lpState * 0.84 + pink * 0.16
+                                val bed = lpState * 0.22
+                                leftSample = sin(2.0 * PI * 220.0 * t) * 0.20 + bed
+                                rightSample = sin(2.0 * PI * 260.0 * t) * 0.20 + bed
+                            }
+                            SoundscapeId.SPACE_AMBIENT -> {
+                                val breath = 0.72 + 0.28 * sin(2.0 * PI * 0.06 * t)
+                                val pad = (sin(2.0 * PI * 110.0 * t) * 0.24 +
+                                    sin(2.0 * PI * 164.81 * t) * 0.16 +
+                                    sin(2.0 * PI * 220.0 * t) * 0.12 +
+                                    sin(2.0 * PI * 329.63 * t) * 0.07) * breath
+                                val drift = sin(2.0 * PI * 0.12 * t)
+                                lpState = lpState * 0.90 + pink * 0.10
+                                leftSample = pad * (0.9 + 0.1 * drift) + lpState * 0.22
+                                rightSample = pad * (0.9 - 0.1 * drift) + lpState * 0.22
+                            }
+                            SoundscapeId.NONE -> {
+                                leftSample = 0.0
+                                rightSample = 0.0
+                            }
                         }
 
-                        val scaled = (rawSample * activeVol * 26000.0)
+                        val scaledL = (leftSample * activeVol * 26000.0)
                             .coerceIn(-32767.0, 32767.0)
                             .toInt()
                             .toShort()
-                        pcm[i] = scaled
+                        val scaledR = (rightSample * activeVol * 26000.0)
+                            .coerceIn(-32767.0, 32767.0)
+                            .toInt()
+                            .toShort()
+                        pcm[i * 2] = scaledL
+                        pcm[i * 2 + 1] = scaledR
                         sampleIndex++
                     }
                     if (!isPlayingFlag) break
-                    track.write(pcm, 0, chunkSize)
+                    track.write(pcm, 0, framesPerChunk * 2)
                 }
             } catch (_: Throwable) {
                 // Gracefully exit audio loop on teardown

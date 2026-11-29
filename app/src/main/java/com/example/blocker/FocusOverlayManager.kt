@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -27,17 +28,28 @@ class FocusOverlayManager(
     private var overlayView: View? = null
     private var countdownText: TextView? = null
     private var blockedAppText: TextView? = null
+    private var badgeText: TextView? = null
 
     val isShowing: Boolean
         get() = overlayView != null
 
-    fun showOrUpdate(appLabel: String, remainingFormatted: String) {
+    fun showOrUpdate(
+        appLabel: String,
+        remainingFormatted: String,
+        strictMode: Boolean = true
+    ) {
         if (!InstalledAppsHelper.hasOverlayPermission(context)) return
         mainHandler.post {
-            if (overlayView != null) {
+            val existing = overlayView
+            if (existing != null && existing.isAttachedToWindow) {
                 countdownText?.text = remainingFormatted
-                blockedAppText?.text = "$appLabel is shielded during your focus session."
+                badgeText?.text = if (strictMode) "STRICT FOCUS SHIELD" else "LYSERFOCII SHIELD"
+                blockedAppText?.text = "$appLabel is locked while your focus session is active."
                 return@post
+            }
+            if (existing != null) {
+                runCatching { windowManager.removeView(existing) }
+                overlayView = null
             }
 
             val dp = context.resources.displayMetrics.density
@@ -47,7 +59,20 @@ class FocusOverlayManager(
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(28.dpPx(), 48.dpPx(), 28.dpPx(), 48.dpPx())
-                setBackgroundColor(Color.parseColor("#E608120D"))
+                setBackgroundColor(Color.parseColor("#F207110C"))
+                isClickable = true
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setOnKeyListener { _, keyCode, event ->
+                    if (keyCode == KeyEvent.KEYCODE_BACK) {
+                        if (event.action == KeyEvent.ACTION_UP) {
+                            launchMainActivity()
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
             }
 
             val card = LinearLayout(context).apply {
@@ -57,17 +82,17 @@ class FocusOverlayManager(
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
                     intArrayOf(
-                        Color.parseColor("#CC142C21"),
-                        Color.parseColor("#CC0D1F17")
+                        Color.parseColor("#E6142C21"),
+                        Color.parseColor("#E60C1D15")
                     )
                 ).apply {
                     cornerRadius = 28f * dp
-                    setStroke((1.5f * dp).roundToInt(), Color.parseColor("#664ADE80"))
+                    setStroke((1.5f * dp).roundToInt(), Color.parseColor("#884ADE80"))
                 }
             }
 
             val badge = TextView(context).apply {
-                text = "LYSERFOCII SHIELD"
+                text = if (strictMode) "STRICT FOCUS SHIELD" else "LYSERFOCII SHIELD"
                 textSize = 11f
                 setTextColor(Color.parseColor("#4ADE80"))
                 typeface = Typeface.DEFAULT_BOLD
@@ -76,13 +101,13 @@ class FocusOverlayManager(
                 setPadding(14.dpPx(), 6.dpPx(), 14.dpPx(), 6.dpPx())
                 background = GradientDrawable().apply {
                     cornerRadius = 20f * dp
-                    setColor(Color.parseColor("#264ADE80"))
+                    setColor(Color.parseColor("#2B4ADE80"))
                 }
-            }
+            }.also { badgeText = it }
 
             val title = TextView(context).apply {
-                text = "Stay Rooted in Focus"
-                textSize = 24f
+                text = "App Blocked in Focus"
+                textSize = 23f
                 setTextColor(Color.parseColor("#ECFDF5"))
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
@@ -90,16 +115,16 @@ class FocusOverlayManager(
             }
 
             val appMsg = TextView(context).apply {
-                text = "$appLabel is shielded during your focus session."
+                text = "$appLabel is locked while your focus session is active."
                 textSize = 15f
-                setTextColor(Color.parseColor("#9AC2AE"))
+                setTextColor(Color.parseColor("#A7D7BE"))
                 gravity = Gravity.CENTER
-                setPadding(0, 0, 0, 20.dpPx())
+                setPadding(0, 0, 0, 18.dpPx())
             }.also { blockedAppText = it }
 
             val timerView = TextView(context).apply {
                 text = remainingFormatted
-                textSize = 42f
+                textSize = 44f
                 setTextColor(Color.parseColor("#FFFFFF"))
                 typeface = Typeface.MONOSPACE
                 gravity = Gravity.CENTER
@@ -118,11 +143,7 @@ class FocusOverlayManager(
                     setColor(Color.parseColor("#4ADE80"))
                 }
                 setOnClickListener {
-                    dismiss()
-                    val launchIntent = Intent(context, MainActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    }
-                    context.startActivity(launchIntent)
+                    launchMainActivity()
                 }
             }
 
@@ -179,9 +200,21 @@ class FocusOverlayManager(
 
             runCatching {
                 windowManager.addView(root, params)
+                root.requestFocus()
                 overlayView = root
             }
         }
+    }
+
+    private fun launchMainActivity() {
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+        }
+        context.startActivity(launchIntent)
     }
 
     fun dismiss() {
@@ -192,6 +225,7 @@ class FocusOverlayManager(
             overlayView = null
             countdownText = null
             blockedAppText = null
+            badgeText = null
         }
     }
 }

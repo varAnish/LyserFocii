@@ -19,9 +19,9 @@ import kotlinx.coroutines.launch
 enum class AuthFlowStep {
     SIGN_IN,
     SIGN_UP,
-    VERIFY_EMAIL_OTP,
+    VERIFY_EMAIL_LINK,
     RECOVER_SEND,
-    RECOVER_VERIFY
+    RECOVER_SET_PASSWORD
 }
 
 data class AccountUiState(
@@ -30,6 +30,7 @@ data class AccountUiState(
     val pendingVerificationEmail: String = "",
     val pendingUsername: String = "",
     val pendingRecoveryEmail: String = "",
+    val openModalFromDeepLink: Boolean = false,
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
     val isError: Boolean = false,
@@ -45,6 +46,9 @@ class AccountViewModel(
     private val pendingUsername = MutableStateFlow("")
     private var pendingSignUpPassword: String = ""
     private val pendingRecoveryEmail = MutableStateFlow("")
+    private var recoveryAccessToken: String = ""
+    private var recoveryRefreshToken: String? = null
+    private val openModalTrigger = MutableStateFlow(false)
     private val isBusy = MutableStateFlow(false)
     private val statusMsg = MutableStateFlow<Pair<String, Boolean>?>(null)
 
@@ -54,6 +58,7 @@ class AccountViewModel(
         pendingEmail,
         pendingUsername,
         pendingRecoveryEmail,
+        openModalTrigger,
         isBusy,
         statusMsg
     ) { values ->
@@ -62,9 +67,10 @@ class AccountViewModel(
         val pEmail = values[2] as String
         val pUser = values[3] as String
         val pRec = values[4] as String
-        val busy = values[5] as Boolean
+        val openModal = values[5] as Boolean
+        val busy = values[6] as Boolean
         @Suppress("UNCHECKED_CAST")
-        val msg = values[6] as Pair<String, Boolean>?
+        val msg = values[7] as Pair<String, Boolean>?
 
         AccountUiState(
             preferences = prefs,
@@ -72,6 +78,7 @@ class AccountViewModel(
             pendingVerificationEmail = pEmail,
             pendingUsername = pUser,
             pendingRecoveryEmail = pRec,
+            openModalFromDeepLink = openModal,
             isBusy = busy,
             statusMessage = msg?.first,
             isError = msg?.second ?: false,
@@ -88,6 +95,10 @@ class AccountViewModel(
         statusMsg.value = null
     }
 
+    fun consumeDeepLinkModalTrigger() {
+        openModalTrigger.value = false
+    }
+
     fun signIn(identifier: String, password: String) {
         viewModelScope.launch {
             isBusy.value = true
@@ -97,7 +108,7 @@ class AccountViewModel(
                     statusMsg.value = res.message to true
                     if (res.message.contains("not verified", ignoreCase = true) && identifier.contains("@")) {
                         pendingEmail.value = identifier.trim()
-                        authStep.value = AuthFlowStep.VERIFY_EMAIL_OTP
+                        authStep.value = AuthFlowStep.VERIFY_EMAIL_LINK
                     }
                 }
             }
@@ -105,17 +116,17 @@ class AccountViewModel(
         }
     }
 
-    fun createAccount(username: String, emailOptional: String, password: String) {
+    fun createAccount(username: String, email: String, password: String) {
         viewModelScope.launch {
             isBusy.value = true
-            when (val res = repository.createAccount(username, emailOptional, password)) {
+            when (val res = repository.createAccount(username, email, password)) {
                 is SyncResult.Success -> {
                     statusMsg.value = res.message to false
                     if (res.requiresEmailVerification) {
-                        pendingEmail.value = emailOptional.trim()
+                        pendingEmail.value = email.trim()
                         pendingUsername.value = username.trim()
                         pendingSignUpPassword = password
-                        authStep.value = AuthFlowStep.VERIFY_EMAIL_OTP
+                        authStep.value = AuthFlowStep.VERIFY_EMAIL_LINK
                     }
                 }
                 is SyncResult.Error -> statusMsg.value = res.message to true
@@ -134,27 +145,11 @@ class AccountViewModel(
         signIn(email, pwd)
     }
 
-    fun verifyEmailOtp(otpCode: String) {
-        val email = pendingEmail.value
-        val username = pendingUsername.value
-        viewModelScope.launch {
-            isBusy.value = true
-            when (val res = repository.verifyEmailOtp(email, otpCode, username)) {
-                is SyncResult.Success -> {
-                    statusMsg.value = res.message to false
-                    authStep.value = AuthFlowStep.SIGN_IN
-                }
-                is SyncResult.Error -> statusMsg.value = res.message to true
-            }
-            isBusy.value = false
-        }
-    }
-
-    fun resendVerificationOtp() {
+    fun resendVerificationLink() {
         val email = pendingEmail.value
         viewModelScope.launch {
             isBusy.value = true
-            when (val res = repository.resendVerificationOtp(email)) {
+            when (val res = repository.resendVerificationLink(email)) {
                 is SyncResult.Success -> statusMsg.value = res.message to false
                 is SyncResult.Error -> statusMsg.value = res.message to true
             }
@@ -162,15 +157,14 @@ class AccountViewModel(
         }
     }
 
-    fun sendRecoveryOtp(identifier: String) {
+    fun sendRecoveryLink(identifier: String) {
         viewModelScope.launch {
             isBusy.value = true
-            val (res, resolvedEmail) = repository.sendRecoveryOtp(identifier)
+            val (res, resolvedEmail) = repository.sendRecoveryLink(identifier)
             when (res) {
                 is SyncResult.Success -> {
                     pendingRecoveryEmail.value = resolvedEmail ?: identifier.trim()
                     statusMsg.value = res.message to false
-                    authStep.value = AuthFlowStep.RECOVER_VERIFY
                 }
                 is SyncResult.Error -> statusMsg.value = res.message to true
             }
@@ -178,12 +172,56 @@ class AccountViewModel(
         }
     }
 
-    fun verifyRecoveryAndReset(otpCode: String, newPassword: String) {
-        val email = pendingRecoveryEmail.value
+    fun handleAuthCallback(uri: Uri) {
+        if (uri.scheme != "lyserfocii" || uri.host != "auth-callback") return
+        val params = parseUriParams(uri)
+        val errorDesc = params["error_description"] ?: params["error"]
+        if (!errorDesc.isNullOrBlank()) {
+            statusMsg.value = errorDesc.replace('+', ' ') to true
+            openModalTrigger.value = true
+            return
+        }
+        val accessToken = params["access_token"] ?: return
+        val refreshToken = params["refresh_token"]
+        val type = params["type"]
+
         viewModelScope.launch {
             isBusy.value = true
-            when (val res = repository.verifyRecoveryAndResetPassword(email, otpCode, newPassword)) {
+            val result = repository.completeAuthFromDeepLink(accessToken, refreshToken, type)
+            when (val res = result.syncResult) {
                 is SyncResult.Success -> {
+                    statusMsg.value = res.message to false
+                    if (result.isRecoveryFlow) {
+                        recoveryAccessToken = result.accessToken ?: accessToken
+                        recoveryRefreshToken = result.refreshToken ?: refreshToken
+                        authStep.value = AuthFlowStep.RECOVER_SET_PASSWORD
+                    } else {
+                        authStep.value = AuthFlowStep.SIGN_IN
+                    }
+                    openModalTrigger.value = true
+                }
+                is SyncResult.Error -> {
+                    statusMsg.value = res.message to true
+                    openModalTrigger.value = true
+                }
+            }
+            isBusy.value = false
+        }
+    }
+
+    fun resetPasswordAfterRecoveryLink(newPassword: String) {
+        val token = recoveryAccessToken
+        if (token.isBlank()) {
+            statusMsg.value = "Recovery session expired. Request a new recovery link." to true
+            authStep.value = AuthFlowStep.RECOVER_SEND
+            return
+        }
+        viewModelScope.launch {
+            isBusy.value = true
+            when (val res = repository.updatePasswordWithToken(token, recoveryRefreshToken, newPassword)) {
+                is SyncResult.Success -> {
+                    recoveryAccessToken = ""
+                    recoveryRefreshToken = null
                     statusMsg.value = res.message to false
                     authStep.value = AuthFlowStep.SIGN_IN
                 }
@@ -191,6 +229,25 @@ class AccountViewModel(
             }
             isBusy.value = false
         }
+    }
+
+    private fun parseUriParams(uri: Uri): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        uri.queryParameterNames.forEach { name ->
+            uri.getQueryParameter(name)?.let { map[name] = it }
+        }
+        val fragment = uri.encodedFragment
+        if (!fragment.isNullOrBlank()) {
+            fragment.split("&").forEach { pair ->
+                val parts = pair.split("=", limit = 2)
+                if (parts.size == 2) {
+                    val key = Uri.decode(parts[0])
+                    val value = Uri.decode(parts[1])
+                    map[key] = value
+                }
+            }
+        }
+        return map
     }
 
     fun uploadAvatar(context: Context, uri: Uri) {
@@ -219,6 +276,8 @@ class AccountViewModel(
         viewModelScope.launch {
             repository.signOut()
             pendingSignUpPassword = ""
+            recoveryAccessToken = ""
+            recoveryRefreshToken = null
             authStep.value = AuthFlowStep.SIGN_IN
             statusMsg.value = "Signed out." to false
         }

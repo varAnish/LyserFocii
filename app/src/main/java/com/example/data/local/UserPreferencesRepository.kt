@@ -22,6 +22,8 @@ data class AppPreferences(
     val coinBalance: Int = 80,
     val activeSpeciesId: String = "emerald_oak",
     val activeSoundId: String = "rain",
+    val activeFrameId: String = "none",
+    val lastDailyGiftDayIndex: Long = -1L,
     val soundVolume: Float = 0.55f,
     val pomodoroWorkMin: Int = 25,
     val pomodoroBreakMin: Int = 5,
@@ -57,6 +59,8 @@ class UserPreferencesRepository(private val context: Context) {
         val COIN_BALANCE = intPreferencesKey("coin_balance")
         val ACTIVE_SPECIES_ID = stringPreferencesKey("active_species_id")
         val ACTIVE_SOUND_ID = stringPreferencesKey("active_sound_id")
+        val ACTIVE_FRAME_ID = stringPreferencesKey("active_frame_id")
+        val LAST_DAILY_GIFT_DAY = longPreferencesKey("last_daily_gift_day_index")
         val SOUND_VOLUME = floatPreferencesKey("sound_volume")
         val POMODORO_WORK_MIN = intPreferencesKey("pomodoro_work_min")
         val POMODORO_BREAK_MIN = intPreferencesKey("pomodoro_break_min")
@@ -81,6 +85,8 @@ class UserPreferencesRepository(private val context: Context) {
             coinBalance = prefs[Keys.COIN_BALANCE] ?: 80,
             activeSpeciesId = prefs[Keys.ACTIVE_SPECIES_ID] ?: "emerald_oak",
             activeSoundId = prefs[Keys.ACTIVE_SOUND_ID] ?: "rain",
+            activeFrameId = prefs[Keys.ACTIVE_FRAME_ID] ?: "none",
+            lastDailyGiftDayIndex = prefs[Keys.LAST_DAILY_GIFT_DAY] ?: -1L,
             soundVolume = prefs[Keys.SOUND_VOLUME] ?: 0.55f,
             pomodoroWorkMin = prefs[Keys.POMODORO_WORK_MIN] ?: 25,
             pomodoroBreakMin = prefs[Keys.POMODORO_BREAK_MIN] ?: 5,
@@ -115,6 +121,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setActiveSound(soundId: String) {
         context.dataStore.edit { it[Keys.ACTIVE_SOUND_ID] = soundId }
+    }
+
+    suspend fun setActiveFrame(frameId: String) {
+        context.dataStore.edit { it[Keys.ACTIVE_FRAME_ID] = frameId }
+    }
+
+    suspend fun setLastDailyGiftDayIndex(dayIndex: Long) {
+        context.dataStore.edit { it[Keys.LAST_DAILY_GIFT_DAY] = dayIndex }
     }
 
     suspend fun setSoundVolume(volume: Float) {

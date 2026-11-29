@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Eco
@@ -144,6 +145,7 @@ fun FocusScreen(
                         username = uiState.preferences.username,
                         avatarPath = uiState.preferences.avatarPath,
                         avatarBase64 = uiState.preferences.avatarBase64,
+                        frameId = uiState.preferences.activeFrameId,
                         size = 42.dp,
                         onClick = onOpenAccount,
                         modifier = Modifier.testTag("home_avatar_button")
@@ -178,7 +180,66 @@ fun FocusScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            AnimatedVisibility(visible = !timer.isRunning && uiState.canClaimDailyGift) {
+                GlassCard(
+                    elevated = true,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    onClick = { viewModel.claimDailyGift() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                        .testTag("home_daily_gift_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CardGiftcard,
+                                contentDescription = "Claim Daily Gift",
+                                tint = glass.coinGold,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Daily Mystery Gift Ready!",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = glass.textPrimary
+                                )
+                                Text(
+                                    text = "80% 20c • 10% 100c • 10% Theme or Music",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = glass.textSecondary
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { viewModel.claimDailyGift() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = glass.coinGold),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_claim_gift_button")
+                        ) {
+                            Text(
+                                text = "Open",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF1F2937)
+                            )
+                        }
+                    }
+                }
+            }
 
             // Mode Switcher Pills (disabled while session running)
             if (!timer.isRunning) {
@@ -647,7 +708,7 @@ fun FocusScreen(
                                     Spacer(modifier = Modifier.width(5.dp))
                                 }
                                 Text(
-                                    text = sound.title,
+                                    text = if (sound.isBinaural) "${sound.title} •Hz" else sound.title,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (selected) glass.accentPrimary else glass.textSecondary
                                 )
@@ -904,6 +965,36 @@ fun FocusScreen(
                     TextButton(onClick = { viewModel.dismissOutcome() }) {
                         Text("Done")
                     }
+                }
+            }
+        )
+    }
+
+    if (uiState.dailyGiftMessage != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissDailyGiftMessage() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.CardGiftcard,
+                    contentDescription = "Daily gift reward",
+                    tint = glass.coinGold,
+                    modifier = Modifier.size(34.dp)
+                )
+            },
+            title = { Text("Daily Mystery Gift") },
+            text = {
+                Text(
+                    text = uiState.dailyGiftMessage,
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.dismissDailyGiftMessage() },
+                    modifier = Modifier.testTag("home_dismiss_gift_dialog_button")
+                ) {
+                    Text("Awesome")
                 }
             }
         )

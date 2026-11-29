@@ -1,10 +1,14 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,8 +27,12 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -32,6 +40,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,8 +64,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.model.GlassThemeId
+import com.example.data.remote.AppUpdateInfo
+import com.example.data.remote.UpdateChecker
 import com.example.ui.components.AccountAuthModal
 import com.example.ui.components.AnimatedBotanicalBackdrop
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.ui.screens.BlockerScreen
 import com.example.ui.screens.ConservatoryScreen
 import com.example.ui.screens.FocusScreen
@@ -87,9 +100,12 @@ private sealed class NavDestinationItem(
 }
 
 class MainActivity : ComponentActivity() {
+    private val pendingDeepLinkUri = MutableStateFlow<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingDeepLinkUri.value = intent?.data
         val container = (application as LyserFociiApp).container
 
         setContent {
@@ -100,14 +116,28 @@ class MainActivity : ComponentActivity() {
                 themeMode = prefs.themeMode,
                 glassThemeId = GlassThemeId.fromId(prefs.activeGlassThemeId)
             ) {
-                LyserFociiRoot(container = container)
+                LyserFociiRoot(
+                    container = container,
+                    deepLinkFlow = pendingDeepLinkUri,
+                    onConsumeDeepLink = { pendingDeepLinkUri.value = null }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.let { pendingDeepLinkUri.value = it }
     }
 }
 
 @Composable
-private fun LyserFociiRoot(container: AppContainer) {
+private fun LyserFociiRoot(
+    container: AppContainer,
+    deepLinkFlow: MutableStateFlow<Uri?>,
+    onConsumeDeepLink: () -> Unit
+) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val navItems = listOf(
@@ -145,8 +175,11 @@ private fun LyserFociiRoot(container: AppContainer) {
         factory = AccountViewModel.Factory(container.repository)
     )
 
+    var pendingAppUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
     LaunchedEffect(Unit) {
         blockerVm.refreshState(context)
+        pendingAppUpdate = UpdateChecker.checkForUpdate()
     }
 
     val focusState by focusVm.uiState.collectAsStateWithLifecycle()
@@ -156,8 +189,23 @@ private fun LyserFociiRoot(container: AppContainer) {
     val blockerState by blockerVm.uiState.collectAsStateWithLifecycle()
     val conservatoryState by conservatoryVm.uiState.collectAsStateWithLifecycle()
     val accountState by accountVm.uiState.collectAsStateWithLifecycle()
+    val incomingDeepLink by deepLinkFlow.collectAsStateWithLifecycle()
 
     var showAuthModal by remember { mutableStateOf(false) }
+
+    LaunchedEffect(incomingDeepLink) {
+        incomingDeepLink?.let { uri ->
+            accountVm.handleAuthCallback(uri)
+            onConsumeDeepLink()
+        }
+    }
+
+    LaunchedEffect(accountState.openModalFromDeepLink) {
+        if (accountState.openModalFromDeepLink) {
+            showAuthModal = true
+            accountVm.consumeDeepLinkModalTrigger()
+        }
+    }
 
     val glass = LocalLyserGlassColors.current
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -304,6 +352,62 @@ private fun LyserFociiRoot(container: AppContainer) {
             onDismiss = {
                 accountVm.clearMessage()
                 showAuthModal = false
+            }
+        )
+    }
+
+    pendingAppUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { pendingAppUpdate = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = "App update available",
+                    tint = glass.accentPrimary
+                )
+            },
+            title = {
+                Text(
+                    text = "Update Available (v${update.latestVersion})",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "You are currently running LyserFocii v${update.currentVersion}. A newer release (v${update.latestVersion}) is available on GitHub.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (!update.releaseNotes.isNullOrBlank()) {
+                        Text(
+                            text = update.releaseNotes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = glass.textSecondary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl))
+                            context.startActivity(intent)
+                        }
+                        pendingAppUpdate = null
+                    },
+                    modifier = Modifier.testTag("update_now_button")
+                ) {
+                    Text("Update on GitHub")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingAppUpdate = null },
+                    modifier = Modifier.testTag("update_later_button")
+                ) {
+                    Text("Later")
+                }
             }
         )
     }
