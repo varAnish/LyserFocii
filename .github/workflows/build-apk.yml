@@ -33,4 +33,4 @@ jobs:
         with:
           tag_name: v2.6.0.${{ github.run_number }}
           name: Build v2.6.0.${{ github.run_number }}
-          files: app/build/outputs/apk/debug/LyserFocii.apk
+          files: app/build/outputs/apk/debug/app-debug.apk
