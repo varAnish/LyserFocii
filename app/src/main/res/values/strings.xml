@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LyserFocii</string>
+    <string name="nav_focus">Focus</string>
+    <string name="nav_garden">Garden</string>
+    <string name="nav_blocker">Blocker</string>
+    <string name="nav_conservatory">Shop</string>
+    <string name="notification_channel_name">Focus Sessions</string>
+    <string name="notification_channel_desc">Displays active focus timer and strict app blocker status</string>
+    <string name="shield_title">Stay Rooted in Focus</string>
+    <string name="shield_return_cta">Return to LyserFocii</string>
+    <string name="shield_abandon_cta">Abandon &amp; Wither</string>
+</resources>

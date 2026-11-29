@@ -1,0 +1,6 @@
+{
+  "name": "LyserFocii",
+  "description": "Adaptive light and dark glassmorphism study and focus app with botanical growth, Usage Access + Overlay strict app blocking, procedural soundscapes, analytics, and Supabase sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
