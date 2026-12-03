@@ -63,9 +63,9 @@ class BotanicalGrowthEngine(
             return BotanicalTransitionResult.KeepGrowing
         }
 
-        // Strict Mode Enhancement: Keep the shield overlay pinned continuously whenever a
-        // blacklisted app is opened during a focus session so the user cannot enter/use it.
-        if (strictShieldLock && hasOverlayPermission) {
+        // Strict Shield Lock: Immediately intercept and block blacklisted apps whenever opened
+        // during an active focus session; users must end the session to enter a blocked app.
+        if (strictShieldLock) {
             activeViolationPkg = pkg
             if (violationStartedAtMs == 0L) {
                 violationStartedAtMs = nowMs

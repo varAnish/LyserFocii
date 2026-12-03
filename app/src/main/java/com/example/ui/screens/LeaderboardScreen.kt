@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MilitaryTech
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
@@ -68,6 +70,7 @@ import com.example.data.remote.SUPABASE_SETUP_SQL
 import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPill
+import com.example.ui.components.PublicScholarProfileDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -329,6 +332,7 @@ fun LeaderboardScreen(
                                 orderedPodium.forEach { scholar ->
                                     PodiumSlot(
                                         scholar = scholar,
+                                        onClick = { viewModel.openScholarProfile(scholar) },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -340,7 +344,7 @@ fun LeaderboardScreen(
                 // Full Ranked List
                 item {
                     Text(
-                        text = "Quarter Rankings (${uiState.rankedScholars.size})",
+                        text = "Quarter Rankings (${uiState.rankedScholars.size}) • Tap for stream",
                         style = MaterialTheme.typography.titleSmall,
                         color = glass.textSecondary,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -348,7 +352,10 @@ fun LeaderboardScreen(
                 }
 
                 items(items = uiState.rankedScholars, key = { it.userId }) { scholar ->
-                    ScholarRankRow(scholar = scholar)
+                    ScholarRankRow(
+                        scholar = scholar,
+                        onClick = { viewModel.openScholarProfile(scholar) }
+                    )
                 }
             } else {
                 // Separate 3-Month Champions Space (Records ONLY the Top 3 winners' usernames of each 3-month cycle)
@@ -481,11 +488,21 @@ fun LeaderboardScreen(
             }
         )
     }
+
+    uiState.selectedScholarFallbackName?.let { fallbackName ->
+        PublicScholarProfileDialog(
+            profile = uiState.selectedScholarProfile,
+            isLoading = uiState.isProfileLoading,
+            fallbackUsername = fallbackName,
+            onDismiss = { viewModel.dismissScholarProfile() }
+        )
+    }
 }
 
 @Composable
 private fun PodiumSlot(
     scholar: RankedScholar,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLyserGlassColors.current
@@ -495,6 +512,7 @@ private fun PodiumSlot(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
             .background(
                 if (scholar.isCurrentUser) {
                     glass.accentPrimary.copy(alpha = if (glass.isDark) 0.20f else 0.12f)
@@ -554,7 +572,8 @@ private fun PodiumSlot(
 
 @Composable
 private fun ScholarRankRow(
-    scholar: RankedScholar
+    scholar: RankedScholar,
+    onClick: () -> Unit
 ) {
     val glass = LocalLyserGlassColors.current
     val medalColor = rankMedalColor(scholar.rank, glass.textSecondary)
@@ -565,6 +584,7 @@ private fun ScholarRankRow(
     GlassCard(
         elevated = scholar.isCurrentUser,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("leaderboard_row_${scholar.rank}")
@@ -641,7 +661,7 @@ private fun ScholarRankRow(
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Eco,
@@ -656,6 +676,19 @@ private fun ScholarRankRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (scholar.currentStreakDays > 0) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                contentDescription = "Streak days",
+                                tint = Color(0xFFF97316),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "${scholar.currentStreakDays}d",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFFF97316)
+                            )
+                        }
                     }
                 }
             }

@@ -84,6 +84,9 @@ data class RemoteProfileDto(
     @Json(name = "total_focus_minutes") val totalFocusMinutes: Int = 0,
     @Json(name = "season_id") val seasonId: String = "",
     @Json(name = "season_focus_minutes") val seasonFocusMinutes: Int = 0,
+    @Json(name = "current_streak_days") val currentStreakDays: Int = 0,
+    @Json(name = "longest_streak_days") val longestStreakDays: Int = 0,
+    @Json(name = "recent_focus_stream") val recentFocusStream: String = "",
     @Json(name = "updated_at") val updatedAt: Long = 0L
 )
 
@@ -146,6 +149,18 @@ data class RemoteStudyGroupMemberDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class AddGroupMemberRpcRequest(
+    @Json(name = "p_group_id") val groupId: String,
+    @Json(name = "p_user_identifier") val userIdentifier: String
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoveGroupMemberRpcRequest(
+    @Json(name = "p_group_id") val groupId: String,
+    @Json(name = "p_user_id") val userId: String
+)
+
+@JsonClass(generateAdapter = true)
 data class GiftCoinsRpcRequest(
     @Json(name = "p_recipient_identifier") val recipientIdentifier: String,
     @Json(name = "p_amount") val amount: Int,
@@ -176,6 +191,27 @@ data class LeaderboardRpcRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class PublicProfileRpcRequest(
+    @Json(name = "p_user_id") val userId: String
+)
+
+@JsonClass(generateAdapter = true)
+data class PublicUserProfileDto(
+    @Json(name = "user_id") val userId: String,
+    val username: String,
+    @Json(name = "avatar_data") val avatarData: String? = null,
+    @Json(name = "active_species_id") val activeSpeciesId: String = "emerald_oak",
+    @Json(name = "active_frame_id") val activeFrameId: String = "none",
+    @Json(name = "total_focus_minutes") val totalFocusMinutes: Int = 0,
+    @Json(name = "season_id") val seasonId: String = "",
+    @Json(name = "season_focus_minutes") val seasonFocusMinutes: Int = 0,
+    @Json(name = "current_streak_days") val currentStreakDays: Int = 0,
+    @Json(name = "longest_streak_days") val longestStreakDays: Int = 0,
+    @Json(name = "recent_focus_stream") val recentFocusStream: String = "",
+    @Json(name = "updated_at") val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
 data class LeaderboardEntryDto(
     @Json(name = "user_id") val userId: String,
     val username: String,
@@ -184,7 +220,10 @@ data class LeaderboardEntryDto(
     @Json(name = "active_species_id") val activeSpeciesId: String = "emerald_oak",
     @Json(name = "active_frame_id") val activeFrameId: String = "none",
     @Json(name = "season_id") val seasonId: String = "",
-    @Json(name = "season_focus_minutes") val seasonFocusMinutes: Int = 0
+    @Json(name = "season_focus_minutes") val seasonFocusMinutes: Int = 0,
+    @Json(name = "current_streak_days") val currentStreakDays: Int = 0,
+    @Json(name = "longest_streak_days") val longestStreakDays: Int = 0,
+    @Json(name = "recent_focus_stream") val recentFocusStream: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -209,7 +248,7 @@ where user_id in (
 delete from auth.users
 where email is null or email_confirmed_at is null;
 
--- 2. Core user profiles (with seasonal focus tracking & animated avatar frames)
+-- 2. Core user profiles (with streak, focus stream, seasonal focus & avatar frames)
 create table if not exists public.user_profiles (
   user_id uuid primary key references auth.users(id) on delete cascade,
   username text unique not null,
@@ -222,6 +261,9 @@ create table if not exists public.user_profiles (
   total_focus_minutes integer not null default 0,
   season_id text not null default '',
   season_focus_minutes integer not null default 0,
+  current_streak_days integer not null default 0,
+  longest_streak_days integer not null default 0,
+  recent_focus_stream text not null default '',
   updated_at bigint not null default 0
 );
 
@@ -229,7 +271,10 @@ alter table public.user_profiles
   add column if not exists total_focus_minutes integer not null default 0,
   add column if not exists active_frame_id text not null default 'none',
   add column if not exists season_id text not null default '',
-  add column if not exists season_focus_minutes integer not null default 0;
+  add column if not exists season_focus_minutes integer not null default 0,
+  add column if not exists current_streak_days integer not null default 0,
+  add column if not exists longest_streak_days integer not null default 0,
+  add column if not exists recent_focus_stream text not null default '';
 
 create table if not exists public.focus_tags (
   id text primary key,
@@ -451,7 +496,10 @@ returns table (
   active_species_id text,
   active_frame_id text,
   season_id text,
-  season_focus_minutes integer
+  season_focus_minutes integer,
+  current_streak_days integer,
+  longest_streak_days integer,
+  recent_focus_stream text
 )
 language plpgsql
 security definer
@@ -475,10 +523,142 @@ begin
     up.active_species_id,
     coalesce(up.active_frame_id, 'none') as active_frame_id,
     v_season as season_id,
-    coalesce(up.season_focus_minutes, 0) as season_focus_minutes
+    coalesce(up.season_focus_minutes, 0) as season_focus_minutes,
+    coalesce(up.current_streak_days, 0) as current_streak_days,
+    coalesce(up.longest_streak_days, 0) as longest_streak_days,
+    coalesce(up.recent_focus_stream, '') as recent_focus_stream
   from public.user_profiles up
   order by coalesce(up.season_focus_minutes, 0) desc, up.updated_at desc
   limit least(greatest(coalesce(p_limit, 50), 1), 100);
+end;
+$$;
+
+drop function if exists public.get_public_user_profile(uuid);
+create or replace function public.get_public_user_profile(
+  p_user_id uuid
+)
+returns table (
+  user_id uuid,
+  username text,
+  avatar_data text,
+  active_species_id text,
+  active_frame_id text,
+  total_focus_minutes integer,
+  season_id text,
+  season_focus_minutes integer,
+  current_streak_days integer,
+  longest_streak_days integer,
+  recent_focus_stream text,
+  updated_at bigint
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in required to view scholar profiles.';
+  end if;
+
+  return query
+  select
+    up.user_id,
+    up.username,
+    up.avatar_data,
+    up.active_species_id,
+    coalesce(up.active_frame_id, 'none') as active_frame_id,
+    coalesce(up.total_focus_minutes, 0) as total_focus_minutes,
+    coalesce(up.season_id, '') as season_id,
+    coalesce(up.season_focus_minutes, 0) as season_focus_minutes,
+    coalesce(up.current_streak_days, 0) as current_streak_days,
+    coalesce(up.longest_streak_days, 0) as longest_streak_days,
+    coalesce(up.recent_focus_stream, '') as recent_focus_stream,
+    up.updated_at
+  from public.user_profiles up
+  where up.user_id = p_user_id
+  limit 1;
+end;
+$$;
+
+create or replace function public.owner_add_user_to_group(
+  p_group_id text,
+  p_user_identifier text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller_id uuid := auth.uid();
+  v_caller_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
+  v_target_id uuid;
+  v_target_username text;
+  v_target_avatar text;
+  v_target_minutes integer;
+  v_now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+  if v_caller_id is null or v_caller_email <> 'anishpatra27@gmail.com' then
+    raise exception 'Only the verified app owner can add users to study groups.';
+  end if;
+
+  if not exists (select 1 from public.study_groups where id = p_group_id) then
+    raise exception 'Study group "%" does not exist.', p_group_id;
+  end if;
+
+  select user_id, username, avatar_data, coalesce(total_focus_minutes, 0)
+  into v_target_id, v_target_username, v_target_avatar, v_target_minutes
+  from public.user_profiles
+  where lower(username) = lower(trim(p_user_identifier))
+     or lower(coalesce(email, '')) = lower(trim(p_user_identifier))
+  limit 1;
+
+  if v_target_id is null then
+    raise exception 'User "%" not found. Ask them to sign in and sync once first.', p_user_identifier;
+  end if;
+
+  insert into public.study_group_members (
+    id, group_id, user_id, username, avatar_data, focus_minutes, joined_at
+  ) values (
+    p_group_id || '_' || v_target_id::text,
+    p_group_id,
+    v_target_id,
+    v_target_username,
+    v_target_avatar,
+    v_target_minutes,
+    v_now_ms
+  )
+  on conflict (id) do update
+    set username = excluded.username,
+        avatar_data = excluded.avatar_data,
+        focus_minutes = excluded.focus_minutes;
+
+  return v_target_username;
+end;
+$$;
+
+create or replace function public.owner_remove_user_from_group(
+  p_group_id text,
+  p_user_id uuid
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller_id uuid := auth.uid();
+  v_caller_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
+begin
+  if v_caller_id is null or v_caller_email <> 'anishpatra27@gmail.com' then
+    raise exception 'Only the verified app owner can remove users from study groups.';
+  end if;
+
+  delete from public.study_group_members
+  where group_id = p_group_id
+    and user_id = p_user_id;
+
+  return true;
 end;
 $$;
 
@@ -545,7 +725,7 @@ drop policy if exists "Users manage own items" on public.unlocked_items;
 create policy "Users manage own items" on public.unlocked_items
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
--- Study Groups: Everyone authenticated can view & join; ONLY developer owner can create/edit/delete
+-- Study Groups: Everyone authenticated can view; ONLY developer owner can create/edit/delete or manage members
 drop policy if exists "Authenticated users read study groups" on public.study_groups;
 create policy "Authenticated users read study groups" on public.study_groups
   for select using (auth.role() = 'authenticated');
@@ -571,8 +751,17 @@ create policy "Authenticated users read group members" on public.study_group_mem
   for select using (auth.role() = 'authenticated');
 
 drop policy if exists "Users manage own group membership" on public.study_group_members;
-create policy "Users manage own group membership" on public.study_group_members
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "Only verified owner adds group members" on public.study_group_members;
+create policy "Only verified owner adds group members" on public.study_group_members
+  for insert with check (lower(coalesce(auth.jwt() ->> 'email', '')) = 'anishpatra27@gmail.com');
+
+drop policy if exists "Only verified owner updates group members" on public.study_group_members;
+create policy "Only verified owner updates group members" on public.study_group_members
+  for update using (lower(coalesce(auth.jwt() ->> 'email', '')) = 'anishpatra27@gmail.com');
+
+drop policy if exists "Only verified owner removes group members" on public.study_group_members;
+create policy "Only verified owner removes group members" on public.study_group_members
+  for delete using (lower(coalesce(auth.jwt() ->> 'email', '')) = 'anishpatra27@gmail.com');
 
 drop policy if exists "Recipients read own coin gifts" on public.coin_gifts;
 create policy "Recipients read own coin gifts" on public.coin_gifts

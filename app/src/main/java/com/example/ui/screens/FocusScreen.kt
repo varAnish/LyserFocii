@@ -53,6 +53,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -76,6 +77,7 @@ import com.example.data.model.SoundscapeId
 import com.example.data.model.TimerMode
 import com.example.service.BotanicalGrowthState
 import com.example.ui.components.CoinBadge
+import com.example.ui.components.DailyGiftRewardModal
 import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPill
@@ -409,7 +411,8 @@ fun FocusScreen(
                         text = when {
                             timer.isRunning && timer.isPaused -> "Paused • Keep going"
                             timer.isRunning && timer.phase == SessionPhase.BREAK -> "Rest & hydrate"
-                            timer.isRunning -> "Stay in app • Leaving to blocked apps withers plant"
+                            timer.isRunning && !timer.canExitEarly -> "Strict Deep Work Active • Cannot exit early"
+                            timer.isRunning -> "Stay in app • Blocked apps exit immediately"
                             isWitheredState -> "Withered from distraction or early exit • Start fresh"
                             else -> uiState.selectedMode.subtitle
                         },
@@ -460,6 +463,67 @@ fun FocusScreen(
                                     ),
                                     modifier = Modifier.testTag("deep_work_slider")
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (uiState.preferences.strictDeepWorkSession) {
+                                        glass.accentPrimary.copy(alpha = 0.14f)
+                                    } else {
+                                        glass.glassSurface.copy(alpha = 0.55f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (uiState.preferences.strictDeepWorkSession) {
+                                            glass.accentPrimary.copy(alpha = 0.45f)
+                                        } else {
+                                            glass.glassBorderEnd
+                                        }
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = "Strict session toggle",
+                                                tint = if (uiState.preferences.strictDeepWorkSession) {
+                                                    glass.accentPrimary
+                                                } else {
+                                                    glass.textSecondary
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column {
+                                                Text(
+                                                    text = "Strict Session",
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = glass.textPrimary
+                                                )
+                                                Text(
+                                                    text = "Lock Deep Work so it cannot be exited early",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = glass.textSecondary
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Switch(
+                                            checked = uiState.preferences.strictDeepWorkSession,
+                                            onCheckedChange = { viewModel.setStrictDeepWorkSession(it) },
+                                            modifier = Modifier.testTag("strict_deep_work_switch")
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -548,6 +612,35 @@ fun FocusScreen(
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Harvest")
+                                    }
+                                } else if (!timer.canExitEarly) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = glass.accentPrimary.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.2.dp, glass.accentPrimary.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("strict_session_locked_badge")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = "Strict session locked",
+                                                tint = glass.accentPrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Strict Lock",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = glass.accentPrimary
+                                            )
+                                        }
                                     }
                                 } else {
                                     OutlinedButton(
@@ -876,7 +969,7 @@ fun FocusScreen(
     }
 
     // Confirm Abandon Dialog
-    if (showAbandonConfirm) {
+    if (showAbandonConfirm && timer.canExitEarly) {
         AlertDialog(
             onDismissRequest = { showAbandonConfirm = false },
             icon = {
@@ -967,6 +1060,13 @@ fun FocusScreen(
                     }
                 }
             }
+        )
+    }
+
+    uiState.claimedDailyGift?.let { claimed ->
+        DailyGiftRewardModal(
+            claimed = claimed,
+            onDismiss = { viewModel.dismissClaimedDailyGift() }
         )
     }
 

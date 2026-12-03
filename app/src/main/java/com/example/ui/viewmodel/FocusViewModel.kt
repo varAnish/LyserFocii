@@ -29,7 +29,8 @@ data class FocusUiState(
     val unlockedSoundIds: Set<String> = setOf("none", "rain", "white_noise"),
     val blockedAppCount: Int = 0,
     val canClaimDailyGift: Boolean = false,
-    val dailyGiftMessage: String? = null
+    val dailyGiftMessage: String? = null,
+    val claimedDailyGift: DailyGiftClaimResult.Claimed? = null
 )
 
 class FocusViewModel(
@@ -41,6 +42,7 @@ class FocusViewModel(
     private val selectedMode = MutableStateFlow(TimerMode.POMODORO)
     private val selectedTagId = MutableStateFlow("tag_coding")
     private val dailyGiftMessage = MutableStateFlow<String?>(null)
+    private val claimedDailyGift = MutableStateFlow<DailyGiftClaimResult.Claimed?>(null)
 
     val uiState: StateFlow<FocusUiState> = combine(
         sessionManager.state,
@@ -50,7 +52,8 @@ class FocusViewModel(
         repository.blockedAppsFlow,
         selectedMode,
         selectedTagId,
-        dailyGiftMessage
+        dailyGiftMessage,
+        claimedDailyGift
     ) { values ->
         val timer = values[0] as ActiveTimerState
         val prefs = values[1] as AppPreferences
@@ -63,6 +66,7 @@ class FocusViewModel(
         val mode = values[5] as TimerMode
         val tagId = values[6] as String
         val giftMsg = values[7] as String?
+        val giftClaimed = values[8] as DailyGiftClaimResult.Claimed?
 
         val resolvedTagId = if (tags.any { it.id == tagId }) tagId else tags.firstOrNull()?.id ?: "tag_coding"
         FocusUiState(
@@ -76,7 +80,8 @@ class FocusViewModel(
                 setOf("none", "rain", "white_noise"),
             blockedAppCount = apps.count { it.isBlocked },
             canClaimDailyGift = prefs.lastDailyGiftDayIndex != repository.currentLocalDayIndex(),
-            dailyGiftMessage = giftMsg
+            dailyGiftMessage = giftMsg,
+            claimedDailyGift = giftClaimed
         )
     }.stateIn(
         scope = viewModelScope,
@@ -122,6 +127,10 @@ class FocusViewModel(
         viewModelScope.launch { repository.setDeepWorkDuration(minutes) }
     }
 
+    fun setStrictDeepWorkSession(enabled: Boolean) {
+        viewModelScope.launch { repository.setStrictDeepWorkSession(enabled) }
+    }
+
     fun createTag(name: String, colorHex: String) {
         viewModelScope.launch { repository.createCustomTag(name, colorHex) }
     }
@@ -139,20 +148,26 @@ class FocusViewModel(
             TimerMode.DEEP_WORK -> current.preferences.deepWorkMin * 60
             TimerMode.STOPWATCH -> 0
         }
+        val strictSession = current.selectedMode == TimerMode.DEEP_WORK && current.preferences.strictDeepWorkSession
         sessionManager.startSession(
             mode = current.selectedMode,
             plannedSeconds = plannedSeconds,
             speciesId = current.preferences.activeSpeciesId,
             tag = activeTag,
-            soundscapeId = SoundscapeId.fromId(current.preferences.activeSoundId)
+            soundscapeId = SoundscapeId.fromId(current.preferences.activeSoundId),
+            isStrictSession = strictSession
         )
     }
 
     fun togglePause() = sessionManager.togglePause()
 
+    fun syncTimerFromClock() = sessionManager.syncFromClock()
+
     fun finishStopwatch() = sessionManager.finishStopwatchSession()
 
     fun abandonSession() = sessionManager.abandonWithWither()
+
+    fun dismissBlockedAppAlert() = sessionManager.dismissBlockedAppAlert()
 
     fun startBreak() {
         sessionManager.dismissOutcome()
@@ -164,7 +179,7 @@ class FocusViewModel(
     fun claimDailyGift() {
         viewModelScope.launch {
             when (val res = repository.claimDailyGift()) {
-                is DailyGiftClaimResult.Claimed -> dailyGiftMessage.value = res.summaryMessage
+                is DailyGiftClaimResult.Claimed -> claimedDailyGift.value = res
                 is DailyGiftClaimResult.AlreadyClaimed -> dailyGiftMessage.value = res.message
             }
         }
@@ -172,6 +187,10 @@ class FocusViewModel(
 
     fun dismissDailyGiftMessage() {
         dailyGiftMessage.value = null
+    }
+
+    fun dismissClaimedDailyGift() {
+        claimedDailyGift.value = null
     }
 
     class Factory(

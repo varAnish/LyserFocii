@@ -30,6 +30,7 @@ data class AppPreferences(
     val deepWorkMin: Int = 45,
     val dailyFocusGoalMinutes: Int = 60,
     val strictBlockingEnabled: Boolean = true,
+    val strictDeepWorkSession: Boolean = false,
     val supabaseUserId: String? = null,
     val supabaseEmail: String? = null,
     val username: String? = null,
@@ -38,7 +39,8 @@ data class AppPreferences(
     val avatarBase64: String? = null,
     val supabaseAccessToken: String? = null,
     val supabaseRefreshToken: String? = null,
-    val lastSyncAt: Long = 0L
+    val lastSyncAt: Long = 0L,
+    val lastCacheRefreshAt: Long = 0L
 ) {
     val isLoggedIn: Boolean
         get() = !supabaseUserId.isNullOrBlank() || !username.isNullOrBlank()
@@ -67,6 +69,7 @@ class UserPreferencesRepository(private val context: Context) {
         val DEEP_WORK_MIN = intPreferencesKey("deep_work_min")
         val DAILY_FOCUS_GOAL_MIN = intPreferencesKey("daily_focus_goal_min")
         val STRICT_BLOCKING = booleanPreferencesKey("strict_blocking")
+        val STRICT_DEEP_WORK_SESSION = booleanPreferencesKey("strict_deep_work_session")
         val SUPABASE_USER_ID = stringPreferencesKey("supabase_user_id")
         val SUPABASE_EMAIL = stringPreferencesKey("supabase_email")
         val USERNAME = stringPreferencesKey("username")
@@ -76,6 +79,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SUPABASE_ACCESS_TOKEN = stringPreferencesKey("supabase_access_token")
         val SUPABASE_REFRESH_TOKEN = stringPreferencesKey("supabase_refresh_token")
         val LAST_SYNC_AT = longPreferencesKey("last_sync_at")
+        val LAST_CACHE_REFRESH_AT = longPreferencesKey("last_cache_refresh_at")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -93,6 +97,7 @@ class UserPreferencesRepository(private val context: Context) {
             deepWorkMin = prefs[Keys.DEEP_WORK_MIN] ?: 45,
             dailyFocusGoalMinutes = prefs[Keys.DAILY_FOCUS_GOAL_MIN] ?: 60,
             strictBlockingEnabled = prefs[Keys.STRICT_BLOCKING] ?: true,
+            strictDeepWorkSession = prefs[Keys.STRICT_DEEP_WORK_SESSION] ?: false,
             supabaseUserId = prefs[Keys.SUPABASE_USER_ID],
             supabaseEmail = prefs[Keys.SUPABASE_EMAIL],
             username = prefs[Keys.USERNAME],
@@ -101,7 +106,8 @@ class UserPreferencesRepository(private val context: Context) {
             avatarBase64 = prefs[Keys.AVATAR_BASE64],
             supabaseAccessToken = prefs[Keys.SUPABASE_ACCESS_TOKEN],
             supabaseRefreshToken = prefs[Keys.SUPABASE_REFRESH_TOKEN],
-            lastSyncAt = prefs[Keys.LAST_SYNC_AT] ?: 0L
+            lastSyncAt = prefs[Keys.LAST_SYNC_AT] ?: 0L,
+            lastCacheRefreshAt = prefs[Keys.LAST_CACHE_REFRESH_AT] ?: 0L
         )
     }
 
@@ -152,6 +158,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setStrictBlocking(enabled: Boolean) {
         context.dataStore.edit { it[Keys.STRICT_BLOCKING] = enabled }
+    }
+
+    suspend fun setStrictDeepWorkSession(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.STRICT_DEEP_WORK_SESSION] = enabled }
     }
 
     suspend fun adjustCoins(delta: Int): Int {
@@ -206,5 +216,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateLastSyncAt(timestamp: Long) {
         context.dataStore.edit { it[Keys.LAST_SYNC_AT] = timestamp }
+    }
+
+    suspend fun updateLastCacheRefreshAt(timestamp: Long) {
+        context.dataStore.edit { it[Keys.LAST_CACHE_REFRESH_AT] = timestamp }
     }
 }

@@ -16,15 +16,16 @@ class UsageStatsMonitor(private val context: Context) {
         lastKnownEvent = null
     }
 
-    fun getLatestForegroundEvent(): UsageAccessEvent? {
+    fun getLatestForegroundEvent(minTimestampMs: Long = 0L): UsageAccessEvent? {
         if (!InstalledAppsHelper.hasUsageStatsPermission(context)) return null
         val manager = usageStatsManager ?: return lastKnownEvent
         val endTime = System.currentTimeMillis()
-        val startTime = endTime - 60_000L
+        val startTime = maxOf(endTime - 60_000L, minTimestampMs)
+        if (startTime >= endTime) return lastKnownEvent
         val events = manager.queryEvents(startTime, endTime) ?: return lastKnownEvent
         val event = UsageEvents.Event()
         var latestPackage: String? = null
-        var latestTimestamp = lastKnownEvent?.timestampMs ?: 0L
+        var latestTimestamp = maxOf(lastKnownEvent?.timestampMs ?: 0L, minTimestampMs)
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)

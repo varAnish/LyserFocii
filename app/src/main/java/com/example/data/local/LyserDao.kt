@@ -30,6 +30,9 @@ interface LyserDao {
     @Query("SELECT COALESCE(SUM(actualSeconds), 0) FROM focus_sessions WHERE status = 'COMPLETED' AND startedAt >= :sinceMs")
     suspend fun getCompletedSecondsSince(sinceMs: Long): Int
 
+    @Query("DELETE FROM focus_sessions WHERE synced = 1")
+    suspend fun deleteSyncedSessions()
+
     // Tags
     @Query("SELECT * FROM focus_tags ORDER BY isDefault DESC, name ASC")
     fun observeAllTags(): Flow<List<FocusTagEntity>>
@@ -100,6 +103,9 @@ interface LyserDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDistractionLog(log: DistractionLogEntity)
 
+    @Query("DELETE FROM distraction_logs WHERE blockedAt < :cutoffMs")
+    suspend fun deleteOldDistractionLogs(cutoffMs: Long)
+
     // Local Accounts (Username + Optional Verified Email)
     @Query("SELECT * FROM local_accounts WHERE lower(username) = lower(:username) LIMIT 1")
     suspend fun findAccountByUsername(username: String): LocalAccountEntity?
@@ -149,4 +155,10 @@ interface LyserDao {
 
     @Query("DELETE FROM study_group_members WHERE groupId = :groupId AND userId = :userId")
     suspend fun removeGroupMember(groupId: String, userId: String)
+
+    @Query("DELETE FROM study_group_members")
+    suspend fun clearStudyGroupMembers()
+
+    @Query("DELETE FROM study_groups WHERE synced = 1")
+    suspend fun clearSyncedStudyGroups()
 }

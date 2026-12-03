@@ -29,8 +29,10 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -42,6 +44,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +58,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -100,6 +106,11 @@ private sealed class NavDestinationItem(
 }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_BLOCKED_APP_LABEL = "extra_blocked_app_label"
+        const val EXTRA_BLOCKED_APP_PKG = "extra_blocked_app_pkg"
+    }
+
     private val pendingDeepLinkUri = MutableStateFlow<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,6 +118,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         pendingDeepLinkUri.value = intent?.data
         val container = (application as LyserFociiApp).container
+        handleBlockedAppExtra(intent, container)
 
         setContent {
             val prefs by container.repository.preferencesFlow.collectAsStateWithLifecycle(
@@ -129,6 +141,15 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.data?.let { pendingDeepLinkUri.value = it }
+        handleBlockedAppExtra(intent, (application as LyserFociiApp).container)
+    }
+
+    private fun handleBlockedAppExtra(intent: Intent?, container: AppContainer) {
+        val label = intent?.getStringExtra(EXTRA_BLOCKED_APP_LABEL) ?: return
+        val pkg = intent.getStringExtra(EXTRA_BLOCKED_APP_PKG).orEmpty()
+        container.sessionManager.notifyBlockedAppIntercepted(label, pkg)
+        intent.removeExtra(EXTRA_BLOCKED_APP_LABEL)
+        intent.removeExtra(EXTRA_BLOCKED_APP_PKG)
     }
 }
 
@@ -176,6 +197,17 @@ private fun LyserFociiRoot(
     )
 
     var pendingAppUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                focusVm.syncTimerFromClock()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         blockerVm.refreshState(context)
@@ -408,6 +440,60 @@ private fun LyserFociiRoot(
                 ) {
                     Text("Later")
                 }
+            }
+        )
+    }
+
+    focusState.timerState.blockedAppAlert?.let { alert ->
+        val canExitEarly = focusState.timerState.canExitEarly
+        AlertDialog(
+            onDismissRequest = { focusVm.dismissBlockedAppAlert() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = "Blocked app intercepted",
+                    tint = glass.witherCoral
+                )
+            },
+            title = {
+                Text(
+                    text = "${alert.appLabel} is Blocked",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (canExitEarly) {
+                        "LyserFocii automatically exited ${alert.appLabel} to protect your focus session. You can only open blocked apps after ending this session."
+                    } else {
+                        "LyserFocii automatically exited ${alert.appLabel}. Strict Session is locked on for Deep Work, so you cannot exit early or open blocked apps until the timer completes."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { focusVm.dismissBlockedAppAlert() },
+                    modifier = Modifier.testTag("blocked_alert_stay_focused_button")
+                ) {
+                    Text("Stay Focused")
+                }
+            },
+            dismissButton = if (canExitEarly) {
+                {
+                    TextButton(
+                        onClick = {
+                            focusVm.dismissBlockedAppAlert()
+                            focusVm.abandonSession()
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = glass.witherCoral),
+                        modifier = Modifier.testTag("blocked_alert_end_session_button")
+                    ) {
+                        Text("End Session & Unlock")
+                    }
+                }
+            } else {
+                null
             }
         )
     }

@@ -19,6 +19,7 @@ import com.example.data.model.GlassThemeId
 import com.example.data.model.ProfileFrameId
 import com.example.data.model.SeasonHelper
 import com.example.data.model.SoundscapeId
+import com.example.data.remote.AddGroupMemberRpcRequest
 import com.example.data.remote.AuthRefreshRequest
 import com.example.data.remote.AuthSignInRequest
 import com.example.data.remote.AuthSignUpRequest
@@ -27,6 +28,8 @@ import com.example.data.remote.GiftCoinsRpcRequest
 import com.example.data.remote.HallOfFameWinnerDto
 import com.example.data.remote.LeaderboardEntryDto
 import com.example.data.remote.LeaderboardRpcRequest
+import com.example.data.remote.PublicProfileRpcRequest
+import com.example.data.remote.PublicUserProfileDto
 import com.example.data.remote.RecoverPasswordRequest
 import com.example.data.remote.RemoteProfileDto
 import com.example.data.remote.RemoteSessionDto
@@ -34,6 +37,7 @@ import com.example.data.remote.RemoteStudyGroupDto
 import com.example.data.remote.RemoteStudyGroupMemberDto
 import com.example.data.remote.RemoteTagDto
 import com.example.data.remote.RemoteUnlockedItemDto
+import com.example.data.remote.RemoveGroupMemberRpcRequest
 import com.example.data.remote.ResendVerificationRequest
 import com.example.data.remote.SupabaseApi
 import com.example.data.remote.SupabaseConfig
@@ -41,10 +45,12 @@ import com.example.data.remote.UpdateUserRequest
 import com.example.data.remote.UsernameLookupRequest
 import com.example.data.security.AvatarStorageHelper
 import com.example.data.security.PasswordHasher
+import com.example.ui.viewmodel.FocusStreakCalculator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Calendar
 import java.util.UUID
 
@@ -321,6 +327,7 @@ class FocusRepository(
     suspend fun setDeepWorkDuration(minutes: Int) = prefs.setDeepWorkDuration(minutes)
     suspend fun setDailyFocusGoalMinutes(minutes: Int) = prefs.setDailyFocusGoalMinutes(minutes)
     suspend fun setStrictBlocking(enabled: Boolean) = prefs.setStrictBlocking(enabled)
+    suspend fun setStrictDeepWorkSession(enabled: Boolean) = prefs.setStrictDeepWorkSession(enabled)
 
     // --- Authentication (Mandatory Verified Email via Supabase Confirmation Link) ---
 
@@ -878,64 +885,130 @@ class FocusRepository(
         return SyncResult.Success("Study group deleted.")
     }
 
-    suspend fun joinStudyGroup(groupId: String, totalFocusMinutes: Int): SyncResult {
+    suspend fun addMemberToGroup(groupId: String, userIdentifier: String): SyncResult {
         val snap = prefs.getSnapshot()
-        val userId = snap.supabaseUserId ?: return SyncResult.Error("Sign in first to join study groups.")
-        val username = snap.username ?: snap.supabaseEmail?.substringBefore("@") ?: "Scholar"
-        val now = System.currentTimeMillis()
-        val memberId = "${groupId}_$userId"
-
-        dao.upsertGroupMember(
-            StudyGroupMemberEntity(
-                id = memberId,
-                groupId = groupId,
-                userId = userId,
-                username = username,
-                avatarData = snap.avatarBase64,
-                focusMinutes = totalFocusMinutes,
-                joinedAt = now
-            )
-        )
-        dao.updateGroupMembership(groupId, joined = true, delta = 1)
-
-        if (!snap.supabaseAccessToken.isNullOrBlank() && SupabaseConfig.isConfigured) {
-            runCatching {
-                supabaseApi.upsertStudyGroupMember(
-                    apiKey = SupabaseConfig.anonKey,
-                    authHeader = "Bearer ${snap.supabaseAccessToken}",
-                    body = listOf(
-                        RemoteStudyGroupMemberDto(
-                            id = memberId,
-                            groupId = groupId,
-                            userId = userId,
-                            username = username,
-                            avatarData = snap.avatarBase64,
-                            focusMinutes = totalFocusMinutes,
-                            joinedAt = now
-                        )
-                    )
-                )
-            }
+        if (!snap.isOwner) {
+            return SyncResult.Error("Only the verified app developer can add users to study groups.")
         }
-        return SyncResult.Success("Joined study group!")
+        val cleanIdentifier = userIdentifier.trim()
+        if (cleanIdentifier.isEmpty()) {
+            return SyncResult.Error("Enter a verified user's username or email.")
+        }
+        val token = snap.supabaseAccessToken
+            ?: return SyncResult.Error("Sign in with your verified owner account to manage study group members.")
+        if (!SupabaseConfig.isConfigured) {
+            return SyncResult.Error("Configure SUPABASE_URL and SUPABASE_ANON_KEY in Secrets first.")
+        }
+
+        return try {
+            var activeToken = token
+            var res = supabaseApi.ownerAddUserToGroup(
+                apiKey = SupabaseConfig.anonKey,
+                authHeader = "Bearer $activeToken",
+                body = AddGroupMemberRpcRequest(groupId = groupId, userIdentifier = cleanIdentifier)
+            )
+            if (res.code() == 401 && !snap.supabaseRefreshToken.isNullOrBlank()) {
+                val refreshRes = supabaseApi.refreshToken(
+                    SupabaseConfig.anonKey,
+                    AuthRefreshRequest(snap.supabaseRefreshToken)
+                )
+                val refreshed = refreshRes.body()
+                if (refreshRes.isSuccessful && refreshed?.accessToken != null && refreshed.refreshToken != null) {
+                    activeToken = refreshed.accessToken
+                    prefs.saveAccountSession(
+                        userId = snap.supabaseUserId ?: "",
+                        username = snap.username ?: "Anish",
+                        email = snap.supabaseEmail,
+                        emailVerified = snap.isEmailVerified,
+                        accessToken = refreshed.accessToken,
+                        refreshToken = refreshed.refreshToken,
+                        avatarPath = snap.avatarPath,
+                        avatarBase64 = snap.avatarBase64
+                    )
+                    res = supabaseApi.ownerAddUserToGroup(
+                        apiKey = SupabaseConfig.anonKey,
+                        authHeader = "Bearer $activeToken",
+                        body = AddGroupMemberRpcRequest(groupId = groupId, userIdentifier = cleanIdentifier)
+                    )
+                }
+            }
+            if (res.isSuccessful) {
+                val addedUsername = res.body()?.string()?.trim()?.trim('"')?.ifBlank { cleanIdentifier } ?: cleanIdentifier
+                refreshStudyGroups()
+                SyncResult.Success("Added $addedUsername to the group!")
+            } else {
+                val errText = runCatching { res.errorBody()?.string() }.getOrNull().orEmpty()
+                if (res.code() == 404) {
+                    SyncResult.Error("Owner group member RPC missing (404). Run the updated SQL script in Supabase SQL Editor.")
+                } else {
+                    val detail = Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").find(errText)?.groupValues?.getOrNull(1)
+                    SyncResult.Error(detail ?: "Could not add user (${res.code()}).")
+                }
+            }
+        } catch (e: Exception) {
+            SyncResult.Error("Network error: ${e.localizedMessage ?: "Failed to add user"}")
+        }
     }
 
-    suspend fun leaveStudyGroup(groupId: String): SyncResult {
+    suspend fun removeMemberFromGroup(groupId: String, userId: String, username: String): SyncResult {
         val snap = prefs.getSnapshot()
-        val userId = snap.supabaseUserId ?: return SyncResult.Error("Not signed in.")
-        dao.removeGroupMember(groupId, userId)
-        dao.updateGroupMembership(groupId, joined = false, delta = -1)
-
-        if (!snap.supabaseAccessToken.isNullOrBlank() && SupabaseConfig.isConfigured) {
-            runCatching {
-                supabaseApi.deleteStudyGroupMember(
-                    apiKey = SupabaseConfig.anonKey,
-                    authHeader = "Bearer ${snap.supabaseAccessToken}",
-                    idFilter = "eq.${groupId}_$userId"
-                )
-            }
+        if (!snap.isOwner) {
+            return SyncResult.Error("Only the verified app developer can remove users from study groups.")
         }
-        return SyncResult.Success("Left study group.")
+        val token = snap.supabaseAccessToken
+            ?: return SyncResult.Error("Sign in with your verified owner account to manage study group members.")
+        if (!SupabaseConfig.isConfigured) {
+            return SyncResult.Error("Configure SUPABASE_URL and SUPABASE_ANON_KEY in Secrets first.")
+        }
+
+        return try {
+            var activeToken = token
+            var res = supabaseApi.ownerRemoveUserFromGroup(
+                apiKey = SupabaseConfig.anonKey,
+                authHeader = "Bearer $activeToken",
+                body = RemoveGroupMemberRpcRequest(groupId = groupId, userId = userId)
+            )
+            if (res.code() == 401 && !snap.supabaseRefreshToken.isNullOrBlank()) {
+                val refreshRes = supabaseApi.refreshToken(
+                    SupabaseConfig.anonKey,
+                    AuthRefreshRequest(snap.supabaseRefreshToken)
+                )
+                val refreshed = refreshRes.body()
+                if (refreshRes.isSuccessful && refreshed?.accessToken != null && refreshed.refreshToken != null) {
+                    activeToken = refreshed.accessToken
+                    prefs.saveAccountSession(
+                        userId = snap.supabaseUserId ?: "",
+                        username = snap.username ?: "Anish",
+                        email = snap.supabaseEmail,
+                        emailVerified = snap.isEmailVerified,
+                        accessToken = refreshed.accessToken,
+                        refreshToken = refreshed.refreshToken,
+                        avatarPath = snap.avatarPath,
+                        avatarBase64 = snap.avatarBase64
+                    )
+                    res = supabaseApi.ownerRemoveUserFromGroup(
+                        apiKey = SupabaseConfig.anonKey,
+                        authHeader = "Bearer $activeToken",
+                        body = RemoveGroupMemberRpcRequest(groupId = groupId, userId = userId)
+                    )
+                }
+            }
+            if (res.isSuccessful) {
+                dao.removeGroupMember(groupId, userId)
+                refreshStudyGroups()
+                SyncResult.Success("Removed $username from the group.")
+            } else {
+                val errText = runCatching { res.errorBody()?.string() }.getOrNull().orEmpty()
+                if (res.code() == 404) {
+                    SyncResult.Error("Owner remove member RPC missing (404). Run the updated SQL script in Supabase SQL Editor.")
+                } else {
+                    val detail = Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").find(errText)?.groupValues?.getOrNull(1)
+                    SyncResult.Error(detail ?: "Could not remove member (${res.code()}).")
+                }
+            }
+        } catch (e: Exception) {
+            SyncResult.Error("Network error: ${e.localizedMessage ?: "Failed to remove user"}")
+        }
     }
 
     suspend fun refreshStudyGroups(): SyncResult {
@@ -989,6 +1062,9 @@ class FocusRepository(
                         joinedAt = it.joinedAt
                     )
                 }
+                if (membersRes.isSuccessful) {
+                    dao.clearStudyGroupMembers()
+                }
                 if (memberEntities.isNotEmpty()) dao.upsertGroupMembers(memberEntities)
 
                 val myUserId = snap.supabaseUserId
@@ -1006,11 +1082,12 @@ class FocusRepository(
                         ownerUsername = resolvedOwnerName,
                         createdBy = g.createdBy,
                         createdAt = g.createdAt,
-                        memberCount = membersForGroup.size.coerceAtLeast(1),
+                        memberCount = membersForGroup.size,
                         isJoined = membersForGroup.any { it.userId == myUserId },
                         synced = true
                     )
                 }
+                dao.clearSyncedStudyGroups()
                 if (groupEntities.isNotEmpty()) dao.upsertStudyGroups(groupEntities)
                 SyncResult.Success("Study groups synced!")
             } else {
@@ -1125,6 +1202,12 @@ class FocusRepository(
             val totalCompletedMinutes = dao.getTotalCompletedSeconds() / 60
             val currentSeasonId = SeasonHelper.currentSeasonId()
             val seasonCompletedMinutes = dao.getCompletedSecondsSince(SeasonHelper.currentQuarterStartMs()) / 60
+            val completedSessions = dao.observeAllSessions().first().filter { it.status == "COMPLETED" }
+            val streakSummary = FocusStreakCalculator.calculateStreaks(
+                completedSessions = completedSessions,
+                dailyGoalMinutes = latest.dailyFocusGoalMinutes
+            )
+            val recentStream = buildRecentFocusStream(completedSessions)
             val profilePayload = listOf(
                 RemoteProfileDto(
                     userId = userId,
@@ -1138,6 +1221,9 @@ class FocusRepository(
                     totalFocusMinutes = totalCompletedMinutes,
                     seasonId = currentSeasonId,
                     seasonFocusMinutes = seasonCompletedMinutes,
+                    currentStreakDays = streakSummary.currentStreakDays,
+                    longestStreakDays = streakSummary.longestStreakDays,
+                    recentFocusStream = recentStream,
                     updatedAt = System.currentTimeMillis()
                 )
             )
@@ -1378,5 +1464,145 @@ class FocusRepository(
                 isError = false
             )
         }
+    }
+
+    private fun buildRecentFocusStream(completedSessions: List<FocusSessionEntity>): String =
+        completedSessions
+            .take(4)
+            .joinToString(" • ") { s ->
+                val mins = (s.actualSeconds / 60).coerceAtLeast(1)
+                "${s.tagName} ${mins}m"
+            }
+
+    suspend fun buildLocalPublicProfile(): PublicUserProfileDto {
+        val snap = prefs.getSnapshot()
+        val allSessions = dao.observeAllSessions().first()
+        val completed = allSessions.filter { it.status == "COMPLETED" }
+        val streaks = FocusStreakCalculator.calculateStreaks(
+            completedSessions = completed,
+            dailyGoalMinutes = snap.dailyFocusGoalMinutes
+        )
+        val totalMinutes = completed.sumOf { it.actualSeconds } / 60
+        val seasonMinutes = dao.getCompletedSecondsSince(SeasonHelper.currentQuarterStartMs()) / 60
+        return PublicUserProfileDto(
+            userId = snap.supabaseUserId ?: "local",
+            username = snap.username ?: snap.supabaseEmail?.substringBefore("@") ?: "Local Scholar",
+            avatarData = snap.avatarBase64,
+            activeSpeciesId = snap.activeSpeciesId,
+            activeFrameId = snap.activeFrameId,
+            totalFocusMinutes = totalMinutes,
+            seasonId = SeasonHelper.currentSeasonId(),
+            seasonFocusMinutes = seasonMinutes,
+            currentStreakDays = streaks.currentStreakDays,
+            longestStreakDays = streaks.longestStreakDays,
+            recentFocusStream = buildRecentFocusStream(completed),
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun fetchPublicUserProfile(userId: String): PublicUserProfileDto? {
+        val snap = prefs.getSnapshot()
+        if (userId == "local" || userId == snap.supabaseUserId) {
+            return buildLocalPublicProfile()
+        }
+        val memberFallback = dao.observeAllGroupMembers().first().firstOrNull { it.userId == userId }
+        val fallbackProfile = memberFallback?.let {
+            PublicUserProfileDto(
+                userId = it.userId,
+                username = it.username,
+                avatarData = it.avatarData,
+                totalFocusMinutes = it.focusMinutes
+            )
+        }
+        val token = snap.supabaseAccessToken
+        if (!SupabaseConfig.isConfigured || token.isNullOrBlank()) {
+            return fallbackProfile
+        }
+        return try {
+            var activeToken = token
+            var res = supabaseApi.getPublicUserProfile(
+                apiKey = SupabaseConfig.anonKey,
+                authHeader = "Bearer $activeToken",
+                body = PublicProfileRpcRequest(userId)
+            )
+            if (res.code() == 401 && !snap.supabaseRefreshToken.isNullOrBlank()) {
+                val refreshRes = supabaseApi.refreshToken(
+                    SupabaseConfig.anonKey,
+                    AuthRefreshRequest(snap.supabaseRefreshToken)
+                )
+                val refreshed = refreshRes.body()
+                if (refreshRes.isSuccessful && refreshed?.accessToken != null && refreshed.refreshToken != null) {
+                    activeToken = refreshed.accessToken
+                    prefs.saveAccountSession(
+                        userId = snap.supabaseUserId ?: "",
+                        username = snap.username ?: "Scholar",
+                        email = snap.supabaseEmail,
+                        emailVerified = snap.isEmailVerified,
+                        accessToken = refreshed.accessToken,
+                        refreshToken = refreshed.refreshToken,
+                        avatarPath = snap.avatarPath,
+                        avatarBase64 = snap.avatarBase64
+                    )
+                    res = supabaseApi.getPublicUserProfile(
+                        apiKey = SupabaseConfig.anonKey,
+                        authHeader = "Bearer $activeToken",
+                        body = PublicProfileRpcRequest(userId)
+                    )
+                }
+            }
+            if (res.isSuccessful) {
+                res.body()?.firstOrNull() ?: fallbackProfile
+            } else {
+                fallbackProfile
+            }
+        } catch (_: Exception) {
+            fallbackProfile
+        }
+    }
+
+    /**
+     * Clears old temporary & synced caches every 3 days (259,200,000 ms) and fetches
+     * fresh data from Supabase while strictly preserving unsynced sessions and auth state.
+     */
+    suspend fun refreshCachesIfDue(context: Context, force: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        val threeDaysMs = 3L * 24L * 60L * 60L * 1000L
+        val now = System.currentTimeMillis()
+        val snap = prefs.getSnapshot()
+        if (!force && snap.lastCacheRefreshAt > 0L && (now - snap.lastCacheRefreshAt) < threeDaysMs) {
+            return@withContext false
+        }
+
+        runCatching {
+            context.cacheDir?.listFiles()?.forEach { child: File ->
+                child.deleteRecursively()
+            }
+        }
+        runCatching {
+            dao.deleteOldDistractionLogs(now - threeDaysMs)
+        }
+
+        val isOnlineAuthenticated = SupabaseConfig.isConfigured &&
+            !snap.supabaseUserId.isNullOrBlank() &&
+            !snap.supabaseAccessToken.isNullOrBlank()
+
+        if (isOnlineAuthenticated) {
+            // Ensure any unsynced local sessions/items are safely pushed before pruning synced cache rows.
+            val pushSync = syncWithSupabase()
+            if (pushSync is SyncResult.Success) {
+                runCatching { dao.deleteSyncedSessions() }
+                runCatching { dao.clearStudyGroupMembers() }
+                runCatching { dao.clearSyncedStudyGroups() }
+                runCatching { syncWithSupabase() }
+                runCatching { refreshStudyGroups() }
+                runCatching { fetchLeaderboard() }
+                runCatching { fetchHallOfFame() }
+            }
+        } else {
+            runCatching { dao.clearStudyGroupMembers() }
+            runCatching { dao.clearSyncedStudyGroups() }
+        }
+
+        prefs.updateLastCacheRefreshAt(now)
+        true
     }
 }

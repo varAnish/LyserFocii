@@ -46,6 +46,7 @@ class LyserFociiApp : Application() {
         container = AppContainer(this)
         appScope.launch {
             container.repository.ensureDefaultsSeeded()
+            container.repository.refreshCachesIfDue(this@LyserFociiApp)
         }
     }
 }

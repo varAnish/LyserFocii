@@ -253,6 +253,27 @@ interface SupabaseApi {
         @Header("Authorization") authHeader: String,
         @Body body: LeaderboardRpcRequest = LeaderboardRpcRequest(limit = 60)
     ): Response<List<HallOfFameWinnerDto>>
+
+    @POST("rest/v1/rpc/owner_add_user_to_group")
+    suspend fun ownerAddUserToGroup(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String,
+        @Body body: AddGroupMemberRpcRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/owner_remove_user_from_group")
+    suspend fun ownerRemoveUserFromGroup(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String,
+        @Body body: RemoveGroupMemberRpcRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/get_public_user_profile")
+    suspend fun getPublicUserProfile(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String,
+        @Body body: PublicProfileRpcRequest
+    ): Response<List<PublicUserProfileDto>>
 }
 
 object SupabaseClientFactory {

@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,9 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
@@ -44,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +66,7 @@ import com.example.ui.components.CoinBadge
 import com.example.ui.components.GiftCoinsDialog
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPill
+import com.example.ui.components.PublicScholarProfileDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -80,6 +86,7 @@ fun StudyGroupsScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var showGiftDialog by remember { mutableStateOf(false) }
     var showSqlDialog by remember { mutableStateOf(false) }
+    var addMemberTargetGroup by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     LaunchedEffect(uiState.preferences.supabaseUserId) {
         if (!uiState.preferences.supabaseAccessToken.isNullOrBlank()) {
@@ -230,16 +237,16 @@ fun StudyGroupsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (uiState.preferences.isLoggedIn) {
-                                        "Join an Official Study Circle"
+                                        "Assigned Study Circles"
                                     } else {
-                                        "Sign In to Join Study Groups"
+                                        "Sign In to View Study Groups"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = glass.textPrimary
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Study groups are created exclusively by the app developer. All members can join and track focus together.",
+                                    text = "Study groups and membership are managed exclusively by the developer owner. Tap any member to view their streak and focus stream.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = glass.textSecondary
                                 )
@@ -366,38 +373,67 @@ fun StudyGroupsScreen(
 
                         if (members.isNotEmpty()) {
                             Text(
-                                text = "Active Scholars (${members.size})",
+                                text = "Assigned Scholars (${members.size}) • Tap to inspect stream",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = glass.textSecondary
                             )
                             Spacer(modifier = Modifier.height(6.dp))
-                            members.take(4).forEach { member ->
+                            members.forEach { member ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 3.dp),
+                                        .clickable {
+                                            viewModel.openMemberProfile(member.userId, member.username)
+                                        }
+                                        .padding(vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
                                         UserAvatar(
                                             username = member.username,
                                             avatarPath = null,
                                             avatarBase64 = member.avatarData,
-                                            size = 28.dp
+                                            size = 30.dp
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = member.username,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                             color = glass.textPrimary
                                         )
                                     }
-                                    Text(
-                                        text = "${member.focusMinutes}m focused",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = glass.accentPrimary
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "${member.focusMinutes}m focused",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = glass.accentPrimary
+                                        )
+                                        if (uiState.isOwner) {
+                                            IconButton(
+                                                onClick = {
+                                                    viewModel.removeMemberFromGroup(
+                                                        groupId = group.id,
+                                                        userId = member.userId,
+                                                        username = member.username
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("remove_member_${group.id}_${member.userId}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PersonRemove,
+                                                    contentDescription = "Remove ${member.username} from group",
+                                                    tint = glass.witherCoral,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.height(10.dp))
@@ -416,27 +452,58 @@ fun StudyGroupsScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = glass.textSecondary
                             )
-                            if (group.isJoined) {
-                                OutlinedButton(
-                                    onClick = { viewModel.toggleJoin(group) },
+                            if (uiState.isOwner) {
+                                Button(
+                                    onClick = { addMemberTargetGroup = group.id to group.name },
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.testTag("leave_group_${group.id}")
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("add_member_group_${group.id}")
                                 ) {
-                                    Text("Leave Group")
+                                    Icon(
+                                        imageVector = Icons.Rounded.PersonAdd,
+                                        contentDescription = "Add user to group",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Add User")
                                 }
                             } else {
-                                Button(
-                                    onClick = {
-                                        if (uiState.preferences.isLoggedIn) {
-                                            viewModel.toggleJoin(group)
-                                        } else {
-                                            onOpenAuthModal()
-                                        }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (group.isJoined) {
+                                        glass.accentPrimary.copy(alpha = 0.16f)
+                                    } else {
+                                        glass.glassSurface.copy(alpha = 0.6f)
                                     },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.testTag("join_group_${group.id}")
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (group.isJoined) {
+                                            glass.accentPrimary.copy(alpha = 0.45f)
+                                        } else {
+                                            glass.glassBorderEnd
+                                        }
+                                    )
                                 ) {
-                                    Text("Join Circle")
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (!group.isJoined) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = null,
+                                                tint = glass.textSecondary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (group.isJoined) "Member" else "Owner Managed",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (group.isJoined) glass.accentPrimary else glass.textSecondary
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -561,6 +628,55 @@ fun StudyGroupsScreen(
             dismissButton = {
                 TextButton(onClick = { showSqlDialog = false }) { Text("Close") }
             }
+        )
+    }
+
+    addMemberTargetGroup?.let { (groupId, groupName) ->
+        var identifier by remember(groupId) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { addMemberTargetGroup = null },
+            title = { Text("Add Scholar to $groupName") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter the scholar's exact username or verified email. Only the owner can add or remove members.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedTextField(
+                        value = identifier,
+                        onValueChange = { identifier = it },
+                        label = { Text("Username or Email") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("owner_add_member_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.addMemberToGroup(groupId, identifier)
+                        addMemberTargetGroup = null
+                    },
+                    enabled = identifier.isNotBlank(),
+                    modifier = Modifier.testTag("confirm_add_member_button")
+                ) {
+                    Text("Add to Group")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { addMemberTargetGroup = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    uiState.selectedMemberFallbackName?.let { fallbackName ->
+        PublicScholarProfileDialog(
+            profile = uiState.selectedMemberProfile,
+            isLoading = uiState.isProfileLoading,
+            fallbackUsername = fallbackName,
+            onDismiss = { viewModel.dismissMemberProfile() }
         )
     }
 }

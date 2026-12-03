@@ -8,6 +8,7 @@ import com.example.data.SyncResult
 import com.example.data.local.AppPreferences
 import com.example.data.local.StudyGroupEntity
 import com.example.data.local.StudyGroupMemberEntity
+import com.example.data.remote.PublicUserProfileDto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +23,10 @@ data class StudyGroupsUiState(
     val totalFocusMinutes: Int = 0,
     val isRefreshing: Boolean = false,
     val statusMessage: String? = null,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val selectedMemberProfile: PublicUserProfileDto? = null,
+    val selectedMemberFallbackName: String? = null,
+    val isProfileLoading: Boolean = false
 ) {
     val isOwner: Boolean get() = preferences.isOwner
 }
@@ -33,6 +37,9 @@ class StudyGroupsViewModel(
 
     private val isRefreshing = MutableStateFlow(false)
     private val statusMsg = MutableStateFlow<Pair<String, Boolean>?>(null)
+    private val selectedProfile = MutableStateFlow<PublicUserProfileDto?>(null)
+    private val selectedFallbackName = MutableStateFlow<String?>(null)
+    private val isProfileLoading = MutableStateFlow(false)
 
     val uiState: StateFlow<StudyGroupsUiState> = combine(
         repository.preferencesFlow,
@@ -40,7 +47,10 @@ class StudyGroupsViewModel(
         repository.groupMembersFlow,
         repository.sessionsFlow,
         isRefreshing,
-        statusMsg
+        statusMsg,
+        selectedProfile,
+        selectedFallbackName,
+        isProfileLoading
     ) { values ->
         val prefs = values[0] as AppPreferences
         @Suppress("UNCHECKED_CAST")
@@ -52,6 +62,9 @@ class StudyGroupsViewModel(
         val refreshing = values[4] as Boolean
         @Suppress("UNCHECKED_CAST")
         val msg = values[5] as Pair<String, Boolean>?
+        val pubProfile = values[6] as PublicUserProfileDto?
+        val fallbackName = values[7] as String?
+        val loadingProf = values[8] as Boolean
 
         val focusMin = sessions.filter { it.status == "COMPLETED" }.sumOf { it.actualSeconds } / 60
         StudyGroupsUiState(
@@ -61,7 +74,10 @@ class StudyGroupsViewModel(
             totalFocusMinutes = focusMin,
             isRefreshing = refreshing,
             statusMessage = msg?.first,
-            isError = msg?.second ?: false
+            isError = msg?.second ?: false,
+            selectedMemberProfile = pubProfile,
+            selectedMemberFallbackName = fallbackName,
+            isProfileLoading = loadingProf
         )
     }.stateIn(
         scope = viewModelScope,
@@ -98,18 +114,42 @@ class StudyGroupsViewModel(
         }
     }
 
-    fun toggleJoin(group: StudyGroupEntity) {
+    fun addMemberToGroup(groupId: String, userIdentifier: String) {
         viewModelScope.launch {
-            val res = if (group.isJoined) {
-                repository.leaveStudyGroup(group.id)
-            } else {
-                repository.joinStudyGroup(group.id, uiState.value.totalFocusMinutes)
-            }
-            when (res) {
+            isRefreshing.value = true
+            when (val res = repository.addMemberToGroup(groupId, userIdentifier)) {
                 is SyncResult.Success -> statusMsg.value = res.message to false
                 is SyncResult.Error -> statusMsg.value = res.message to true
             }
+            isRefreshing.value = false
         }
+    }
+
+    fun removeMemberFromGroup(groupId: String, userId: String, username: String) {
+        viewModelScope.launch {
+            isRefreshing.value = true
+            when (val res = repository.removeMemberFromGroup(groupId, userId, username)) {
+                is SyncResult.Success -> statusMsg.value = res.message to false
+                is SyncResult.Error -> statusMsg.value = res.message to true
+            }
+            isRefreshing.value = false
+        }
+    }
+
+    fun openMemberProfile(userId: String, fallbackName: String) {
+        selectedFallbackName.value = fallbackName
+        selectedProfile.value = null
+        isProfileLoading.value = true
+        viewModelScope.launch {
+            selectedProfile.value = repository.fetchPublicUserProfile(userId)
+            isProfileLoading.value = false
+        }
+    }
+
+    fun dismissMemberProfile() {
+        selectedFallbackName.value = null
+        selectedProfile.value = null
+        isProfileLoading.value = false
     }
 
     fun giftCoins(recipientIdentifier: String, amount: Int, note: String) {

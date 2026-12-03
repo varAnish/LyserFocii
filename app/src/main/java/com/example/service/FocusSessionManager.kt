@@ -2,6 +2,7 @@ package com.example.service
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.example.data.FocusRepository
 import com.example.data.local.FocusTagEntity
@@ -26,9 +27,16 @@ data class CompletedSessionOutcome(
     val reason: String? = null
 )
 
+data class BlockedAppAlert(
+    val appLabel: String,
+    val packageName: String,
+    val triggeredAtMs: Long
+)
+
 data class ActiveTimerState(
     val isRunning: Boolean = false,
     val isPaused: Boolean = false,
+    val isStrictSession: Boolean = false,
     val growthState: BotanicalGrowthState = BotanicalGrowthState.IDLE,
     val mode: TimerMode = TimerMode.POMODORO,
     val phase: SessionPhase = SessionPhase.FOCUS,
@@ -42,8 +50,12 @@ data class ActiveTimerState(
     val startedAt: Long = 0L,
     val sessionId: String = "",
     val lastBlockedAppName: String? = null,
+    val blockedAppAlert: BlockedAppAlert? = null,
     val lastOutcome: CompletedSessionOutcome? = null
 ) {
+    val canExitEarly: Boolean
+        get() = !(isRunning && isStrictSession && phase == SessionPhase.FOCUS)
+
     val remainingSeconds: Int
         get() = if (mode == TimerMode.STOPWATCH) elapsedSeconds else (plannedSeconds - elapsedSeconds).coerceAtLeast(0)
 
@@ -56,7 +68,8 @@ data class ActiveTimerState(
 
 class FocusSessionManager(
     private val context: Context,
-    private val repository: FocusRepository
+    private val repository: FocusRepository,
+    private val elapsedRealtimeProvider: () -> Long = { SystemClock.elapsedRealtime() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val growthEngine = BotanicalGrowthEngine()
@@ -64,18 +77,32 @@ class FocusSessionManager(
     private val _state = MutableStateFlow(ActiveTimerState())
     val state: StateFlow<ActiveTimerState> = _state.asStateFlow()
 
+    @Volatile
+    private var anchorElapsedRealtimeMs: Long = 0L
+
+    @Volatile
+    private var accumulatedActiveMs: Long = 0L
+
+    @Volatile
+    private var isCompletingSession: Boolean = false
+
     fun startSession(
         mode: TimerMode,
         plannedSeconds: Int,
         speciesId: String,
         tag: FocusTagEntity,
-        soundscapeId: SoundscapeId
+        soundscapeId: SoundscapeId,
+        isStrictSession: Boolean = false
     ) {
-        val now = System.currentTimeMillis()
+        val nowWall = System.currentTimeMillis()
+        isCompletingSession = false
+        accumulatedActiveMs = 0L
+        anchorElapsedRealtimeMs = elapsedRealtimeProvider()
         growthEngine.reset()
         _state.value = ActiveTimerState(
             isRunning = true,
             isPaused = false,
+            isStrictSession = isStrictSession,
             growthState = BotanicalGrowthState.PLANT_GROWING,
             mode = mode,
             phase = SessionPhase.FOCUS,
@@ -86,17 +113,28 @@ class FocusSessionManager(
             activeTag = tag,
             soundscapeId = soundscapeId,
             soundPlaying = soundscapeId != SoundscapeId.NONE,
-            startedAt = now,
-            sessionId = "sess_$now",
+            startedAt = nowWall,
+            sessionId = "sess_$nowWall",
             lastBlockedAppName = null,
+            blockedAppAlert = null,
             lastOutcome = null
         )
         startForegroundService()
     }
 
     fun togglePause() {
+        val nowRealtime = elapsedRealtimeProvider()
         _state.update { current ->
-            if (!current.isRunning) current else current.copy(isPaused = !current.isPaused)
+            if (!current.isRunning) {
+                current
+            } else if (!current.isPaused) {
+                accumulatedActiveMs += (nowRealtime - anchorElapsedRealtimeMs).coerceAtLeast(0L)
+                val syncedSeconds = (accumulatedActiveMs / 1000L).toInt()
+                current.copy(isPaused = true, elapsedSeconds = syncedSeconds)
+            } else {
+                anchorElapsedRealtimeMs = nowRealtime
+                current.copy(isPaused = false)
+            }
         }
         sendServiceAction(FocusForegroundService.ACTION_SYNC_AUDIO)
     }
@@ -112,30 +150,50 @@ class FocusSessionManager(
     }
 
     fun tickOneSecond() {
-        val current = _state.value
-        if (!current.isRunning || current.isPaused) return
+        syncFromClock()
+    }
 
-        val nextElapsed = current.elapsedSeconds + 1
+    /**
+     * Computes elapsed focus seconds from monotonic elapsedRealtime so backgrounding
+     * into unblocked productive apps never pauses or stalls the timer.
+     */
+    fun syncFromClock() {
+        val current = _state.value
+        if (!current.isRunning || current.isPaused || isCompletingSession) return
+
+        val nextElapsed = computeActiveElapsedSeconds(
+            accumulatedActiveMs = accumulatedActiveMs,
+            anchorElapsedRealtimeMs = anchorElapsedRealtimeMs,
+            nowElapsedRealtimeMs = elapsedRealtimeProvider(),
+            floorSeconds = current.elapsedSeconds
+        )
+
         if (current.mode != TimerMode.STOPWATCH && nextElapsed >= current.plannedSeconds) {
+            isCompletingSession = true
+            val finalElapsed = current.plannedSeconds
             if (current.mode == TimerMode.POMODORO && current.phase == SessionPhase.FOCUS) {
-                completeFocusAndOptionallyBreak(current, nextElapsed)
+                completeFocusAndOptionallyBreak(current, finalElapsed)
             } else if (current.mode == TimerMode.POMODORO && current.phase == SessionPhase.BREAK) {
                 growthEngine.reset()
+                accumulatedActiveMs = 0L
                 _state.update {
                     it.copy(
                         isRunning = false,
                         isPaused = false,
+                        isStrictSession = false,
                         growthState = BotanicalGrowthState.IDLE,
                         phase = SessionPhase.FOCUS,
                         elapsedSeconds = 0,
-                        soundPlaying = false
+                        soundPlaying = false,
+                        blockedAppAlert = null
                     )
                 }
+                isCompletingSession = false
                 stopForegroundService()
             } else {
-                finishSession(current, "COMPLETED", BotanicalGrowthState.PLANT_MATURED, nextElapsed, reason = null)
+                finishSession(current, "COMPLETED", BotanicalGrowthState.PLANT_MATURED, finalElapsed, reason = null)
             }
-        } else {
+        } else if (nextElapsed != current.elapsedSeconds) {
             _state.update { it.copy(elapsedSeconds = nextElapsed) }
         }
     }
@@ -152,13 +210,17 @@ class FocusSessionManager(
                 startedAt = current.startedAt,
                 endedAt = System.currentTimeMillis()
             )
+            accumulatedActiveMs = 0L
+            isCompletingSession = false
             _state.update {
                 it.copy(
                     isRunning = false,
                     isPaused = false,
+                    isStrictSession = false,
                     growthState = BotanicalGrowthState.PLANT_MATURED,
                     elapsedSeconds = actualSeconds,
                     soundPlaying = false,
+                    blockedAppAlert = null,
                     lastOutcome = CompletedSessionOutcome(
                         status = "COMPLETED",
                         speciesId = current.speciesId,
@@ -174,16 +236,21 @@ class FocusSessionManager(
 
     fun startPomodoroBreak(breakMinutes: Int) {
         val current = _state.value
+        isCompletingSession = false
+        accumulatedActiveMs = 0L
+        anchorElapsedRealtimeMs = elapsedRealtimeProvider()
         growthEngine.reset()
         _state.value = current.copy(
             isRunning = true,
             isPaused = false,
+            isStrictSession = false,
             growthState = BotanicalGrowthState.IDLE,
             mode = TimerMode.POMODORO,
             phase = SessionPhase.BREAK,
             plannedSeconds = breakMinutes * 60,
             elapsedSeconds = 0,
             soundPlaying = false,
+            blockedAppAlert = null,
             lastOutcome = null
         )
         startForegroundService()
@@ -191,30 +258,44 @@ class FocusSessionManager(
 
     fun finishStopwatchSession() {
         val current = _state.value
-        if (!current.isRunning || current.mode != TimerMode.STOPWATCH) return
-        val isComplete = current.elapsedSeconds >= 60
+        if (!current.isRunning || current.mode != TimerMode.STOPWATCH || isCompletingSession) return
+        syncFromClock()
+        val updated = _state.value
+        if (!updated.isRunning) return
+        isCompletingSession = true
+        val isComplete = updated.elapsedSeconds >= 60
         val status = if (isComplete) "COMPLETED" else "WITHERED"
         val growth = if (isComplete) BotanicalGrowthState.PLANT_MATURED else BotanicalGrowthState.PLANT_WITHERED
         val reason = if (!isComplete) "Stopwatch sessions under 1 minute wither." else null
-        finishSession(current, status, growth, current.elapsedSeconds, reason)
+        finishSession(updated, status, growth, updated.elapsedSeconds, reason)
     }
 
     fun abandonWithWither(reason: String = "You ended the session early before your plant matured.") {
         val current = _state.value
-        if (!current.isRunning) return
+        if (!current.isRunning || isCompletingSession) return
+        // Strict Deep Work Session lock: prevent exiting focus session early.
+        if (current.isStrictSession && current.phase == SessionPhase.FOCUS) return
+
         if (current.phase == SessionPhase.BREAK) {
+            accumulatedActiveMs = 0L
             _state.update {
                 it.copy(
                     isRunning = false,
+                    isStrictSession = false,
                     growthState = BotanicalGrowthState.IDLE,
                     phase = SessionPhase.FOCUS,
-                    elapsedSeconds = 0
+                    elapsedSeconds = 0,
+                    blockedAppAlert = null
                 )
             }
             stopForegroundService()
             return
         }
-        finishSession(current, "WITHERED", BotanicalGrowthState.PLANT_WITHERED, current.elapsedSeconds, reason)
+        syncFromClock()
+        val latest = _state.value
+        if (!latest.isRunning) return
+        isCompletingSession = true
+        finishSession(latest, "WITHERED", BotanicalGrowthState.PLANT_WITHERED, latest.elapsedSeconds, reason)
     }
 
     private fun finishSession(
@@ -235,13 +316,17 @@ class FocusSessionManager(
                 startedAt = current.startedAt,
                 endedAt = System.currentTimeMillis()
             )
+            accumulatedActiveMs = 0L
+            isCompletingSession = false
             _state.update {
                 it.copy(
                     isRunning = false,
                     isPaused = false,
+                    isStrictSession = false,
                     growthState = newGrowthState,
                     elapsedSeconds = actualSeconds,
                     soundPlaying = false,
+                    blockedAppAlert = null,
                     lastOutcome = CompletedSessionOutcome(
                         status = status,
                         speciesId = current.speciesId,
@@ -260,35 +345,73 @@ class FocusSessionManager(
         _state.update { it.copy(lastBlockedAppName = appLabel) }
     }
 
+    fun notifyBlockedAppIntercepted(appLabel: String, packageName: String) {
+        _state.update {
+            it.copy(
+                lastBlockedAppName = appLabel,
+                blockedAppAlert = BlockedAppAlert(
+                    appLabel = appLabel,
+                    packageName = packageName,
+                    triggeredAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun dismissBlockedAppAlert() {
+        _state.update { it.copy(blockedAppAlert = null) }
+    }
+
     fun dismissOutcome() {
         growthEngine.reset()
+        accumulatedActiveMs = 0L
+        isCompletingSession = false
         _state.update {
             it.copy(
                 lastOutcome = null,
                 elapsedSeconds = 0,
+                isStrictSession = false,
+                blockedAppAlert = null,
                 growthState = BotanicalGrowthState.IDLE
             )
         }
     }
 
     private fun startForegroundService() {
-        val intent = Intent(context, FocusForegroundService::class.java).apply {
-            action = FocusForegroundService.ACTION_START
+        runCatching {
+            val intent = Intent(context, FocusForegroundService::class.java).apply {
+                action = FocusForegroundService.ACTION_START
+            }
+            ContextCompat.startForegroundService(context, intent)
         }
-        ContextCompat.startForegroundService(context, intent)
     }
 
     private fun sendServiceAction(action: String) {
-        val intent = Intent(context, FocusForegroundService::class.java).apply {
-            this.action = action
+        runCatching {
+            val intent = Intent(context, FocusForegroundService::class.java).apply {
+                this.action = action
+            }
+            context.startService(intent)
         }
-        runCatching { context.startService(intent) }
     }
 
     private fun stopForegroundService() {
-        val intent = Intent(context, FocusForegroundService::class.java).apply {
-            action = FocusForegroundService.ACTION_STOP
+        runCatching {
+            val intent = Intent(context, FocusForegroundService::class.java).apply {
+                action = FocusForegroundService.ACTION_STOP
+            }
+            context.startService(intent)
         }
-        runCatching { context.startService(intent) }
     }
+}
+
+internal fun computeActiveElapsedSeconds(
+    accumulatedActiveMs: Long,
+    anchorElapsedRealtimeMs: Long,
+    nowElapsedRealtimeMs: Long,
+    floorSeconds: Int
+): Int {
+    val activeDeltaMs = (nowElapsedRealtimeMs - anchorElapsedRealtimeMs).coerceAtLeast(0L)
+    val totalActiveMs = accumulatedActiveMs.coerceAtLeast(0L) + activeDeltaMs
+    return (totalActiveMs / 1000L).toInt().coerceAtLeast(floorSeconds)
 }

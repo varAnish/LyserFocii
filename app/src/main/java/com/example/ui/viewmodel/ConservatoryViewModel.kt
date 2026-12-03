@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -24,6 +25,7 @@ data class ConservatoryUiState(
     val unlockedFrameIds: Set<String> = setOf(ProfileFrameId.NONE.id),
     val canClaimDailyGift: Boolean = true,
     val dailyGiftPopupMessage: String? = null,
+    val claimedDailyGift: DailyGiftClaimResult.Claimed? = null,
     val isSupabaseConfigured: Boolean = SupabaseConfig.isConfigured,
     val isAuthBusy: Boolean = false,
     val statusMessage: String? = null,
@@ -37,14 +39,25 @@ class ConservatoryViewModel(
     private val isBusy = MutableStateFlow(false)
     private val statusMsg = MutableStateFlow<Pair<String, Boolean>?>(null)
     private val giftBannerMsg = MutableStateFlow<String?>(null)
+    private val claimedDailyGift = MutableStateFlow<DailyGiftClaimResult.Claimed?>(null)
 
     val uiState: StateFlow<ConservatoryUiState> = combine(
         repository.preferencesFlow,
         repository.unlockedItemsFlow,
         isBusy,
         statusMsg,
-        giftBannerMsg
-    ) { prefs, unlocks, busy, msg, giftMsg ->
+        giftBannerMsg,
+        claimedDailyGift
+    ) { values ->
+        val prefs = values[0] as AppPreferences
+        @Suppress("UNCHECKED_CAST")
+        val unlocks = values[1] as List<com.example.data.local.UnlockedItemEntity>
+        val busy = values[2] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val msg = values[3] as Pair<String, Boolean>?
+        val giftMsg = values[4] as String?
+        val giftClaimed = values[5] as DailyGiftClaimResult.Claimed?
+
         val todayIndex = repository.currentLocalDayIndex()
         ConservatoryUiState(
             preferences = prefs,
@@ -55,6 +68,7 @@ class ConservatoryViewModel(
             unlockedFrameIds = unlocks.filter { it.itemType == "FRAME" }.map { it.itemId }.toSet() + ProfileFrameId.NONE.id,
             canClaimDailyGift = prefs.lastDailyGiftDayIndex != todayIndex,
             dailyGiftPopupMessage = giftMsg,
+            claimedDailyGift = giftClaimed,
             isSupabaseConfigured = SupabaseConfig.isConfigured,
             isAuthBusy = busy,
             statusMessage = msg?.first,
@@ -95,7 +109,7 @@ class ConservatoryViewModel(
         viewModelScope.launch {
             when (val res = repository.claimDailyGift()) {
                 is DailyGiftClaimResult.Claimed -> {
-                    giftBannerMsg.value = res.summaryMessage
+                    claimedDailyGift.value = res
                     statusMsg.value = res.summaryMessage to false
                 }
                 is DailyGiftClaimResult.AlreadyClaimed -> {
@@ -110,6 +124,10 @@ class ConservatoryViewModel(
         giftBannerMsg.value = null
     }
 
+    fun dismissClaimedDailyGift() {
+        claimedDailyGift.value = null
+    }
+
     fun syncNow() {
         viewModelScope.launch {
             isBusy.value = true
@@ -117,6 +135,15 @@ class ConservatoryViewModel(
                 is SyncResult.Success -> statusMsg.value = res.message to false
                 is SyncResult.Error -> statusMsg.value = res.message to true
             }
+            isBusy.value = false
+        }
+    }
+
+    fun refreshCachesNow(context: Context) {
+        viewModelScope.launch {
+            isBusy.value = true
+            repository.refreshCachesIfDue(context.applicationContext, force = true)
+            statusMsg.value = "Old caches cleared & fresh cloud data loaded!" to false
             isBusy.value = false
         }
     }

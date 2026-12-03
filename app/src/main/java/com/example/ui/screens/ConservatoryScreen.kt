@@ -87,6 +87,7 @@ import com.example.data.model.ProfileFrameId
 import com.example.data.model.SoundscapeId
 import com.example.data.remote.SUPABASE_SETUP_SQL
 import com.example.ui.components.CoinBadge
+import com.example.ui.components.DailyGiftRewardModal
 import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.GardenPlantThumbnail
 import com.example.ui.components.GiftCoinsDialog
@@ -628,9 +629,9 @@ fun ConservatoryScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = if (uiState.isSupabaseConfigured) {
-                        "Supabase credentials detected. Your local Room cache syncs automatically on sign-in."
+                        "Supabase credentials detected. Your local Room cache syncs automatically on sign-in, and old caches auto-clear every 3 days to fetch fresh cloud data."
                     } else {
-                        "Offline Room cache active. Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets to enable cross-device sync."
+                        "Offline Room cache active. Old temporary caches auto-clear every 3 days. Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets for cloud sync."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = glass.textSecondary
@@ -725,6 +726,17 @@ fun ConservatoryScreen(
                             Text("Sign Out")
                         }
                     }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.refreshCachesNow(context) },
+                        enabled = !uiState.isAuthBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("refresh_cache_button")
+                    ) {
+                        Text("Clear Cache & Fetch Fresh Data")
+                    }
                 }
             }
 
@@ -732,6 +744,13 @@ fun ConservatoryScreen(
             DevelopedByFooter()
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    uiState.claimedDailyGift?.let { claimed ->
+        DailyGiftRewardModal(
+            claimed = claimed,
+            onDismiss = { viewModel.dismissClaimedDailyGift() }
+        )
     }
 
     if (showGiftDialog && isOwner) {

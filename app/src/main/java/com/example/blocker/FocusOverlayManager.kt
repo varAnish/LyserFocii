@@ -29,6 +29,7 @@ class FocusOverlayManager(
     private var countdownText: TextView? = null
     private var blockedAppText: TextView? = null
     private var badgeText: TextView? = null
+    private var abandonButtonView: Button? = null
 
     val isShowing: Boolean
         get() = overlayView != null
@@ -36,15 +37,25 @@ class FocusOverlayManager(
     fun showOrUpdate(
         appLabel: String,
         remainingFormatted: String,
-        strictMode: Boolean = true
+        strictMode: Boolean = true,
+        strictSession: Boolean = false
     ) {
         if (!InstalledAppsHelper.hasOverlayPermission(context)) return
         mainHandler.post {
             val existing = overlayView
             if (existing != null && existing.isAttachedToWindow) {
                 countdownText?.text = remainingFormatted
-                badgeText?.text = if (strictMode) "STRICT FOCUS SHIELD" else "LYSERFOCII SHIELD"
-                blockedAppText?.text = "$appLabel is locked while your focus session is active."
+                badgeText?.text = when {
+                    strictSession -> "STRICT SESSION LOCKED"
+                    strictMode -> "STRICT FOCUS SHIELD"
+                    else -> "LYSERFOCII SHIELD"
+                }
+                blockedAppText?.text = if (strictSession) {
+                    "$appLabel is blocked. Strict Deep Work is active and cannot be exited early."
+                } else {
+                    "$appLabel is locked while your focus session is active. End the session to open it."
+                }
+                abandonButtonView?.visibility = if (strictSession) View.GONE else View.VISIBLE
                 return@post
             }
             if (existing != null) {
@@ -92,7 +103,11 @@ class FocusOverlayManager(
             }
 
             val badge = TextView(context).apply {
-                text = if (strictMode) "STRICT FOCUS SHIELD" else "LYSERFOCII SHIELD"
+                text = when {
+                    strictSession -> "STRICT SESSION LOCKED"
+                    strictMode -> "STRICT FOCUS SHIELD"
+                    else -> "LYSERFOCII SHIELD"
+                }
                 textSize = 11f
                 setTextColor(Color.parseColor("#4ADE80"))
                 typeface = Typeface.DEFAULT_BOLD
@@ -106,7 +121,7 @@ class FocusOverlayManager(
             }.also { badgeText = it }
 
             val title = TextView(context).apply {
-                text = "App Blocked in Focus"
+                text = "Blocked App Intercepted"
                 textSize = 23f
                 setTextColor(Color.parseColor("#ECFDF5"))
                 typeface = Typeface.DEFAULT_BOLD
@@ -115,7 +130,11 @@ class FocusOverlayManager(
             }
 
             val appMsg = TextView(context).apply {
-                text = "$appLabel is locked while your focus session is active."
+                text = if (strictSession) {
+                    "$appLabel is blocked. Strict Deep Work is active and cannot be exited early."
+                } else {
+                    "$appLabel is locked while your focus session is active. End the session to open it."
+                }
                 textSize = 15f
                 setTextColor(Color.parseColor("#A7D7BE"))
                 gravity = Gravity.CENTER
@@ -148,17 +167,18 @@ class FocusOverlayManager(
             }
 
             val abandonBtn = Button(context).apply {
-                text = "Abandon & Wither Plant"
+                text = "End Session & Unlock"
                 textSize = 13f
                 isAllCaps = false
                 setTextColor(Color.parseColor("#F87171"))
                 setBackgroundColor(Color.TRANSPARENT)
                 setPadding(16.dpPx(), 14.dpPx(), 16.dpPx(), 8.dpPx())
+                visibility = if (strictSession) View.GONE else View.VISIBLE
                 setOnClickListener {
                     dismiss()
                     onAbandonRequested()
                 }
-            }
+            }.also { abandonButtonView = it }
 
             val buttonParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -206,15 +226,22 @@ class FocusOverlayManager(
         }
     }
 
-    private fun launchMainActivity() {
+    fun launchMainActivity(blockedAppLabel: String? = null, blockedPkg: String? = null) {
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
             )
+            if (blockedAppLabel != null) {
+                putExtra(MainActivity.EXTRA_BLOCKED_APP_LABEL, blockedAppLabel)
+            }
+            if (blockedPkg != null) {
+                putExtra(MainActivity.EXTRA_BLOCKED_APP_PKG, blockedPkg)
+            }
         }
-        context.startActivity(launchIntent)
+        runCatching { context.startActivity(launchIntent) }
     }
 
     fun dismiss() {
@@ -226,6 +253,7 @@ class FocusOverlayManager(
             countdownText = null
             blockedAppText = null
             badgeText = null
+            abandonButtonView = null
         }
     }
 }

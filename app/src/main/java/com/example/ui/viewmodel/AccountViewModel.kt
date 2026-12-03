@@ -34,7 +34,10 @@ data class AccountUiState(
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
     val isError: Boolean = false,
-    val isSupabaseConfigured: Boolean = SupabaseConfig.isConfigured
+    val isSupabaseConfigured: Boolean = SupabaseConfig.isConfigured,
+    val currentStreakDays: Int = 0,
+    val longestStreakDays: Int = 0,
+    val recentFocusStream: List<String> = emptyList()
 )
 
 class AccountViewModel(
@@ -54,6 +57,7 @@ class AccountViewModel(
 
     val uiState: StateFlow<AccountUiState> = combine(
         repository.preferencesFlow,
+        repository.sessionsFlow,
         authStep,
         pendingEmail,
         pendingUsername,
@@ -63,14 +67,25 @@ class AccountViewModel(
         statusMsg
     ) { values ->
         val prefs = values[0] as AppPreferences
-        val step = values[1] as AuthFlowStep
-        val pEmail = values[2] as String
-        val pUser = values[3] as String
-        val pRec = values[4] as String
-        val openModal = values[5] as Boolean
-        val busy = values[6] as Boolean
         @Suppress("UNCHECKED_CAST")
-        val msg = values[7] as Pair<String, Boolean>?
+        val sessions = values[1] as List<com.example.data.local.FocusSessionEntity>
+        val step = values[2] as AuthFlowStep
+        val pEmail = values[3] as String
+        val pUser = values[4] as String
+        val pRec = values[5] as String
+        val openModal = values[6] as Boolean
+        val busy = values[7] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val msg = values[8] as Pair<String, Boolean>?
+
+        val completed = sessions.filter { it.status == "COMPLETED" }
+        val streaks = FocusStreakCalculator.calculateStreaks(
+            completedSessions = completed,
+            dailyGoalMinutes = prefs.dailyFocusGoalMinutes
+        )
+        val stream = completed.take(4).map { s ->
+            "${s.tagName} ${(s.actualSeconds / 60).coerceAtLeast(1)}m"
+        }
 
         AccountUiState(
             preferences = prefs,
@@ -82,7 +97,10 @@ class AccountViewModel(
             isBusy = busy,
             statusMessage = msg?.first,
             isError = msg?.second ?: false,
-            isSupabaseConfigured = SupabaseConfig.isConfigured
+            isSupabaseConfigured = SupabaseConfig.isConfigured,
+            currentStreakDays = streaks.currentStreakDays,
+            longestStreakDays = streaks.longestStreakDays,
+            recentFocusStream = stream
         )
     }.stateIn(
         scope = viewModelScope,
