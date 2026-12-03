@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.lyserfocii.k8m3px"
     minSdk = 24
     targetSdk = 36
-    versionCode = 270
-    versionName = "2.7.0"
+    versionCode = 267
+    versionName = "2.6.7"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -18,9 +18,11 @@ class VersionAndGiftTest {
 
     @Test
     fun `version comparator detects newer GitHub versions accurately`() {
-        assertTrue(VersionComparator.isNewerVersion("2.7.0", "2.6.0"))
+        assertTrue(VersionComparator.isNewerVersion("2.7.0", "2.6.7"))
+        assertTrue(VersionComparator.isNewerVersion("v2.6.7", "2.6.0"))
         assertTrue(VersionComparator.isNewerVersion("v2.6.1", "2.6.0"))
         assertTrue(VersionComparator.isNewerVersion("3.0", "2.6.0"))
+        assertFalse(VersionComparator.isNewerVersion("v2.6.7", "2.6.7"))
         assertFalse(VersionComparator.isNewerVersion("2.6.0", "2.6.0"))
         assertFalse(VersionComparator.isNewerVersion("v2.5.9", "2.6.0"))
     }
